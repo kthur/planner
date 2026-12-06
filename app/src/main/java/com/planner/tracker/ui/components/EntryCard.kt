@@ -53,6 +53,7 @@ fun EntryCard(
     onDecrement: (() -> Unit)? = null,
     isSelected: Boolean = false,
     onToggleSelect: (() -> Unit)? = null,
+    onLocationClick: ((Entry) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val cat = categoryInfo[entry.category]
@@ -133,11 +134,22 @@ fun EntryCard(
                 if (entry.note.isNotBlank()) {
                     Text(text = entry.note, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium, fontSize = 12.sp, maxLines = 1)
                 }
-                if (!entry.locationName.isNullOrBlank()) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                val hasGps = entry.latitude != null && entry.longitude != null
+                val locationDisplay = entry.locationName?.takeIf { it.isNotBlank() }
+                    ?: if (hasGps) String.format(Locale.US, "%.4f, %.4f", entry.latitude, entry.longitude) else null
+                if (locationDisplay != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = if (hasGps && onLocationClick != null) {
+                            Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .clickable { onLocationClick(entry) }
+                                .padding(vertical = 1.dp)
+                        } else Modifier
+                    ) {
                         Icon(Icons.Default.LocationOn, contentDescription = null, tint = Color(0xFF4CAF50), modifier = Modifier.size(11.dp))
                         Spacer(modifier = Modifier.width(2.dp))
-                        Text(text = entry.locationName, color = Color(0xFF4CAF50), style = MaterialTheme.typography.bodySmall, fontSize = 11.sp, maxLines = 1)
+                        Text(text = locationDisplay, color = Color(0xFF4CAF50), style = MaterialTheme.typography.bodySmall, fontSize = 11.sp, maxLines = 1)
                     }
                 }
 

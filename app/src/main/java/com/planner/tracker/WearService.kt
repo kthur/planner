@@ -11,6 +11,7 @@ import com.planner.tracker.data.CalendarSyncManager
 import com.planner.tracker.data.Entry
 import com.planner.tracker.data.Repository
 import com.planner.tracker.data.WearDataManager
+import com.planner.tracker.util.LocationHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -128,6 +129,11 @@ class WearService : WearableListenerService() {
                         val db = AppDatabase.getInstance(ctx)
                         val repository = Repository(db.entryDao(), db.goalDao(), db.categoryDao())
                         val dayRange = Repository.getDayRange(startWallClock)
+                        val gpsDefault = ctx.getSharedPreferences("gps_prefs", Context.MODE_PRIVATE)
+                            .getBoolean("gps_default_enabled", true)
+                        val loc = if (gpsDefault && LocationHelper.hasLocationPermission(ctx)) {
+                            LocationHelper.getCurrentLocation(ctx)
+                        } else null
 
                         categories.forEach { category ->
                             val catInfo = repository.getCategoryByName(category)
@@ -139,7 +145,10 @@ class WearService : WearableListenerService() {
                                 minutes = minutes,
                                 note = note,
                                 startTime = startWallClock,
-                                endTime = endTimeValue
+                                endTime = endTimeValue,
+                                latitude = loc?.latitude,
+                                longitude = loc?.longitude,
+                                locationName = loc?.locationName
                             )
                             val eventId = CalendarSyncManager.addEvent(ctx, tempEntry, displayName)
                             repository.insertEntry(tempEntry.copy(calendarEventId = eventId))
@@ -198,13 +207,21 @@ class WearService : WearableListenerService() {
                         val catInfo = repository.getCategoryByName(category)
                         val displayName = catInfo?.displayName ?: category
 
+                        val gpsDefault = ctx.getSharedPreferences("gps_prefs", Context.MODE_PRIVATE)
+                            .getBoolean("gps_default_enabled", true)
+                        val loc = if (gpsDefault && LocationHelper.hasLocationPermission(ctx)) {
+                            LocationHelper.getCurrentLocation(ctx)
+                        } else null
                         val entry = Entry(
                             date = dayRange.first,
                             category = category,
                             minutes = minutes,
                             note = note,
                             startTime = now - minutes * 60 * 1000L,
-                            endTime = now
+                            endTime = now,
+                            latitude = loc?.latitude,
+                            longitude = loc?.longitude,
+                            locationName = loc?.locationName
                         )
                         val eventId = CalendarSyncManager.addEvent(ctx, entry, displayName)
                         repository.insertEntry(entry.copy(calendarEventId = eventId))

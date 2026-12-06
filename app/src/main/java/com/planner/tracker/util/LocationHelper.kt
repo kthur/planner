@@ -1,9 +1,12 @@
 package com.planner.tracker.util
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.location.Geocoder
 import android.location.Location
 import android.os.Build
+import androidx.core.content.ContextCompat
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
@@ -22,22 +25,35 @@ data class LocationResult(
 
 object LocationHelper {
 
+    fun hasLocationPermission(context: Context): Boolean {
+        val fine = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        val coarse = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        return fine || coarse
+    }
+
     /**
      * 현재 위치를 가져옵니다. 위치 권한이 없거나 실패 시 null 반환.
-     * 최대 10초 대기.
+     * 현재 GPS 위치 조회 후 실패 시 최근 위치(lastLocation)를 fallback으로 사용합니다.
      */
-    suspend fun getCurrentLocation(context: Context): LocationResult? =
-        withTimeoutOrNull(10_000L) {
-            try {
-                val fusedClient = LocationServices.getFusedLocationProviderClient(context)
-                val cancellationSource = CancellationTokenSource()
+    suspend fun getCurrentLocation(context: Context): LocationResult? {
+        if (!hasLocationPermission(context)) return null
 
-                val location: Location? = suspendCancellableCoroutine { cont ->
+        val fusedClient = LocationServices.getFusedLocationProviderClient(context)
+        val freshLocation = withTimeoutOrNull(8_000L) {
+            try {
+                val cancellationSource = CancellationTokenSource()
+                suspendCancellableCoroutine<Location?> { cont ->
                     cont.invokeOnCancellation { cancellationSource.cancel() }
                     try {
                         @Suppress("MissingPermission")
                         fusedClient.getCurrentLocation(
-                            Priority.PRIORITY_BALANCED_POWER_ACCURACY,
+                            Priority.PRIORITY_HIGH_ACCURACY,
                             cancellationSource.token
                         ).addOnSuccessListener { loc: Location? ->
                             cont.resume(loc)
@@ -48,17 +64,33 @@ object LocationHelper {
                         cont.resume(null)
                     }
                 }
-
-                if (location == null) return@withTimeoutOrNull null
-
-                val lat = location.latitude
-                val lng = location.longitude
-                val name = reverseGeocode(context, lat, lng)
-                LocationResult(lat, lng, name)
             } catch (e: Exception) {
                 null
             }
         }
+
+        val location = freshLocation ?: withTimeoutOrNull(3_000L) {
+            try {
+                suspendCancellableCoroutine<Location?> { cont ->
+                    try {
+                        @Suppress("MissingPermission")
+                        fusedClient.lastLocation
+                            .addOnSuccessListener { loc: Location? -> cont.resume(loc) }
+                            .addOnFailureListener { cont.resume(null) }
+                    } catch (e: SecurityException) {
+                        cont.resume(null)
+                    }
+                }
+            } catch (e: Exception) {
+                null
+            }
+        } ?: return null
+
+        val lat = location.latitude
+        val lng = location.longitude
+        val name = reverseGeocode(context, lat, lng)
+        return LocationResult(lat, lng, name)
+    }
 
     /**
      * 위도/경도를 주소(동/구 단위)로 변환합니다.
@@ -71,11 +103,13 @@ object LocationHelper {
         try {
             val geocoder = Geocoder(context, Locale.KOREA)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                suspendCancellableCoroutine<String?> { cont ->
-                    geocoder.getFromLocation(latitude, longitude, 1) { addresses ->
-                        val addr = addresses.firstOrNull()
-                        val name = formatAddress(addr?.thoroughfare, addr?.subLocality, addr?.locality, addr?.adminArea)
-                        cont.resume(name)
+                withTimeoutOrNull(3_000L) {
+                    suspendCancellableCoroutine<String?> { cont ->
+                        geocoder.getFromLocation(latitude, longitude, 1) { addresses ->
+                            val addr = addresses.firstOrNull()
+                            val name = formatAddress(addr?.thoroughfare, addr?.subLocality, addr?.locality, addr?.adminArea)
+                            if (cont.isActive) cont.resume(name)
+                        }
                     }
                 }
             } else {

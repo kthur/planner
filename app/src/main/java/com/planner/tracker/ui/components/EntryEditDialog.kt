@@ -22,10 +22,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.AddAPhoto
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -37,8 +39,11 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import com.planner.tracker.util.LocationHelper
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -74,7 +79,12 @@ fun EntryEditDialog(
     val cal = remember { Calendar.getInstance() }
 
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var editPhotoUri by remember(entry) { mutableStateOf(entry.photoUri) }
+    var editLatitude by remember(entry) { mutableStateOf(entry.latitude) }
+    var editLongitude by remember(entry) { mutableStateOf(entry.longitude) }
+    var editLocationName by remember(entry) { mutableStateOf(entry.locationName) }
+    var isFetchingEditLoc by remember { mutableStateOf(false) }
     var showPhotoDialog by remember { mutableStateOf(false) }
     var tempPhotoPath by rememberSaveable { mutableStateOf("") }
     val newPhotosCreated = remember { mutableStateListOf<String>() }
@@ -237,6 +247,59 @@ fun EntryEditDialog(
                 OutlinedTextField(value = editNote, onValueChange = { editNote = it }, label = { Text("메모") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
 
                 Spacer(modifier = Modifier.height(12.dp))
+                Text("위치 (GPS)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val hasLoc = editLatitude != null && editLongitude != null
+                    Icon(
+                        imageVector = Icons.Default.LocationOn,
+                        contentDescription = null,
+                        tint = if (hasLoc) Color(0xFF4CAF50) else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = when {
+                            isFetchingEditLoc -> "위치 확인 중..."
+                            hasLoc -> editLocationName?.takeIf { it.isNotBlank() }
+                                ?: String.format(Locale.US, "%.4f, %.4f", editLatitude, editLongitude)
+                            else -> "위치 정보 없음"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (hasLoc) {
+                        TextButton(onClick = {
+                            editLatitude = null
+                            editLongitude = null
+                            editLocationName = null
+                        }) { Text("삭제") }
+                    } else {
+                        TextButton(
+                            enabled = !isFetchingEditLoc && LocationHelper.hasLocationPermission(context),
+                            onClick = {
+                                scope.launch {
+                                    isFetchingEditLoc = true
+                                    val loc = LocationHelper.getCurrentLocation(context)
+                                    if (loc != null) {
+                                        editLatitude = loc.latitude
+                                        editLongitude = loc.longitude
+                                        editLocationName = loc.locationName
+                                    }
+                                    isFetchingEditLoc = false
+                                }
+                            }
+                        ) { Text("현재 위치") }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
                 Text("사진 첨부", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                 Spacer(modifier = Modifier.height(6.dp))
 
@@ -294,10 +357,34 @@ fun EntryEditDialog(
         confirmButton = {
             TextButton(onClick = {
                 if (isEvent) {
-                    onConfirm(entry.copy(category = editCat, note = editNote, minutes = 0, startTime = editStartTime, endTime = 0L, photoUri = editPhotoUri))
+                    onConfirm(
+                        entry.copy(
+                            category = editCat,
+                            note = editNote,
+                            minutes = 0,
+                            startTime = editStartTime,
+                            endTime = 0L,
+                            photoUri = editPhotoUri,
+                            latitude = editLatitude,
+                            longitude = editLongitude,
+                            locationName = editLocationName
+                        )
+                    )
                 } else {
                     val mins = if (editEndTime > editStartTime) ((editEndTime - editStartTime) / 60000).toInt() else 0
-                    onConfirm(entry.copy(category = editCat, note = editNote, minutes = mins, startTime = editStartTime, endTime = editEndTime, photoUri = editPhotoUri))
+                    onConfirm(
+                        entry.copy(
+                            category = editCat,
+                            note = editNote,
+                            minutes = mins,
+                            startTime = editStartTime,
+                            endTime = editEndTime,
+                            photoUri = editPhotoUri,
+                            latitude = editLatitude,
+                            longitude = editLongitude,
+                            locationName = editLocationName
+                        )
+                    )
                 }
             }) { Text("저장") }
         },

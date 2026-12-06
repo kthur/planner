@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Bookmarks
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.AddAPhoto
@@ -49,6 +50,7 @@ import androidx.compose.material3.AlertDialog
 import com.planner.tracker.data.Template
 import com.planner.tracker.ui.components.PhotoActionDialog
 import com.planner.tracker.ui.components.TemplateDialog
+import com.planner.tracker.util.LocationHelper
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -59,6 +61,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -97,7 +100,7 @@ import java.util.Locale
 fun MainScreen(
     categories: List<CategoryEntity>,
     selectedDate: Long,
-    onAddEntry: (String, Int, String, Long, Long, String, Int, String?, Double?, Double?, String?) -> Unit,
+    onAddEntry: (String, Int, String, Long, Long, String, Int, String?, Double?, Double?, String?, Boolean) -> Unit,
     isTracking: Boolean = false,
     elapsedSeconds: Long = 0,
     alarmTriggered: Boolean = false,
@@ -109,9 +112,11 @@ fun MainScreen(
     onDeleteTemplate: (Template) -> Unit = {},
     onUseTemplate: (Template) -> Unit = {},
     onStartTracking: (Set<String>, String, String, String, String?) -> Unit = { _, _, _, _, _ -> },
-    onStopTrackingAndSave: (Set<String>, String, String?, Double?, Double?, String?) -> Pair<Long, Long>? = { _, _, _, _, _, _ -> null },
+    onStopTrackingAndSave: (Set<String>, String, String?, Double?, Double?, String?, Boolean) -> Pair<Long, Long>? = { _, _, _, _, _, _, _ -> null },
     onCancelTracking: () -> Unit = {},
     onClearAlarm: () -> Unit = {},
+    isGpsDefaultEnabled: Boolean = true,
+    onSetGpsDefaultEnabled: (Boolean) -> Unit = {},
     locationState: LocationResult? = null,
     isFetchingLocation: Boolean = false,
     onFetchLocation: () -> Unit = {},
@@ -224,11 +229,64 @@ fun MainScreen(
     var countValue by remember { mutableStateOf("1") }
     val cal = remember { Calendar.getInstance() }
 
+    var skipLocationOnce by remember { mutableStateOf(false) }
+    var hasLocationPermission by remember { mutableStateOf(LocationHelper.hasLocationPermission(context)) }
+
     // ─── 위치 권한 launcher ────────────────────────────────────────────────────
     val locationPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) onFetchLocation()
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { permissions ->
+        val granted = permissions.values.any { it }
+        hasLocationPermission = granted || LocationHelper.hasLocationPermission(context)
+        if (hasLocationPermission) {
+            skipLocationOnce = false
+            onFetchLocation()
+        }
+    }
+
+    val requestOrFetchLocation = {
+        hasLocationPermission = LocationHelper.hasLocationPermission(context)
+        if (hasLocationPermission) {
+            skipLocationOnce = false
+            onFetchLocation()
+        } else {
+            locationPermissionLauncher.launch(
+                arrayOf(
+                    android.Manifest.permission.ACCESS_FINE_LOCATION,
+                    android.Manifest.permission.ACCESS_COARSE_LOCATION
+                )
+            )
+        }
+    }
+
+    LaunchedEffect(isGpsDefaultEnabled, hasLocationPermission) {
+        if (isGpsDefaultEnabled && !skipLocationOnce && hasLocationPermission && locationState == null && !isFetchingLocation) {
+            onFetchLocation()
+        }
+    }
+
+    val renderLocationRow: @Composable () -> Unit = {
+        LocationRow(
+            isGpsDefaultEnabled = isGpsDefaultEnabled,
+            hasPermission = hasLocationPermission,
+            skipLocationOnce = skipLocationOnce,
+            locationState = locationState,
+            isFetchingLocation = isFetchingLocation,
+            onToggleGpsDefault = { enabled ->
+                skipLocationOnce = false
+                onSetGpsDefaultEnabled(enabled)
+                if (enabled && !LocationHelper.hasLocationPermission(context)) {
+                    requestOrFetchLocation()
+                }
+            },
+            onFetchLocation = requestOrFetchLocation,
+            onSkipOnce = { skipLocationOnce = true },
+            onUndoSkipOnce = {
+                skipLocationOnce = false
+                if (locationState == null) requestOrFetchLocation()
+            },
+            onClearLocation = onClearLocation
+        )
     }
 
     LaunchedEffect(Unit) {
@@ -430,21 +488,7 @@ fun MainScreen(
                     }
                     // ─── 위치 버튼 (타이머 모드) ───────────────────────────────────
                     Spacer(modifier = Modifier.height(8.dp))
-                    LocationRow(
-                        locationState = locationState,
-                        isFetchingLocation = isFetchingLocation,
-                        onFetchLocation = {
-                            if (android.Manifest.permission.ACCESS_FINE_LOCATION.let { perm ->
-                                androidx.core.content.ContextCompat.checkSelfPermission(context, perm) ==
-                                    android.content.pm.PackageManager.PERMISSION_GRANTED
-                            }) {
-                                onFetchLocation()
-                            } else {
-                                locationPermissionLauncher.launch(android.Manifest.permission.ACCESS_FINE_LOCATION)
-                            }
-                        },
-                        onClearLocation = onClearLocation
-                    )
+                    renderLocationRow()
                     Spacer(modifier = Modifier.height(12.dp))
                     Button(
                         onClick = {
@@ -452,11 +496,17 @@ fun MainScreen(
                                 if (selectedCategory.isNotEmpty()) setOf(selectedCategory) else emptySet(),
                                 note,
                                 selectedPhotoName,
-                                locationState?.latitude,
-                                locationState?.longitude,
-                                locationState?.locationName
+                                if (skipLocationOnce) null else locationState?.latitude,
+                                if (skipLocationOnce) null else locationState?.longitude,
+                                if (skipLocationOnce) null else locationState?.locationName,
+                                skipLocationOnce
                             )
-                            if (timestamps != null) { note = ""; selectedPhotoName = null; onClearLocation() }
+                            if (timestamps != null) {
+                                note = ""
+                                selectedPhotoName = null
+                                skipLocationOnce = false
+                                if (isGpsDefaultEnabled && hasLocationPermission) onFetchLocation() else onClearLocation()
+                            }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = Accent),
                         modifier = Modifier.fillMaxWidth()
@@ -635,46 +685,37 @@ fun MainScreen(
                             }
                         }
                         Spacer(modifier = Modifier.height(8.dp))
-                        LocationRow(
-                            locationState = locationState,
-                            isFetchingLocation = isFetchingLocation,
-                            onFetchLocation = {
-                                if (android.Manifest.permission.ACCESS_FINE_LOCATION.let { perm ->
-                                    androidx.core.content.ContextCompat.checkSelfPermission(context, perm) ==
-                                        android.content.pm.PackageManager.PERMISSION_GRANTED
-                                }) {
-                                    onFetchLocation()
-                                } else {
-                                    locationPermissionLauncher.launch(android.Manifest.permission.ACCESS_FINE_LOCATION)
-                                }
-                            },
-                            onClearLocation = onClearLocation
-                        )
+                        renderLocationRow()
                         Spacer(modifier = Modifier.height(12.dp))
                         Button(onClick = {
                             val cat = selectedCategory
                             if (cat.isNotEmpty()) {
-                                val lat = locationState?.latitude
-                                val lng = locationState?.longitude
-                                val locName = locationState?.locationName
+                                val lat = if (skipLocationOnce) null else locationState?.latitude
+                                val lng = if (skipLocationOnce) null else locationState?.longitude
+                                val locName = if (skipLocationOnce) null else locationState?.locationName
+                                val skipAuto = skipLocationOnce
+                                val resetAfterSave = {
+                                    skipLocationOnce = false
+                                    if (isGpsDefaultEnabled && hasLocationPermission) onFetchLocation() else onClearLocation()
+                                }
                                 if (directInputSubMode == 2) {
-                                    onAddEntry(cat, 0, note, eventTime, 0L, "EVENT", 0, selectedPhotoName, lat, lng, locName)
-                                    note = ""; selectedPhotoName = null; onClearLocation()
+                                    onAddEntry(cat, 0, note, eventTime, 0L, "EVENT", 0, selectedPhotoName, lat, lng, locName, skipAuto)
+                                    note = ""; selectedPhotoName = null; resetAfterSave()
                                 } else if (directInputSubMode == 3) {
                                     val cnt = countValue.toIntOrNull() ?: 1
                                     if (cnt > 0) {
-                                        onAddEntry(cat, 0, note, 0L, 0L, "COUNT", cnt, selectedPhotoName, lat, lng, locName)
-                                        note = ""; countValue = "1"; selectedPhotoName = null; onClearLocation()
+                                        onAddEntry(cat, 0, note, 0L, 0L, "COUNT", cnt, selectedPhotoName, lat, lng, locName, skipAuto)
+                                        note = ""; countValue = "1"; selectedPhotoName = null; resetAfterSave()
                                     }
                                 } else {
                                     val mins = calcMinutesFromTimestamps()
                                     if (mins > 0) {
                                         if (directInputSubMode == 0) {
-                                            onAddEntry(cat, mins, note, 0L, 0L, "DURATION", 0, selectedPhotoName, lat, lng, locName)
+                                            onAddEntry(cat, mins, note, 0L, 0L, "DURATION", 0, selectedPhotoName, lat, lng, locName, skipAuto)
                                         } else {
-                                            onAddEntry(cat, mins, note, startTime, endTime, "DURATION", 0, selectedPhotoName, lat, lng, locName)
+                                            onAddEntry(cat, mins, note, startTime, endTime, "DURATION", 0, selectedPhotoName, lat, lng, locName, skipAuto)
                                         }
-                                        durationH = ""; durationM = ""; note = ""; selectedPhotoName = null; onClearLocation()
+                                        durationH = ""; durationM = ""; note = ""; selectedPhotoName = null; resetAfterSave()
                                     }
                                 }
                             }
@@ -743,23 +784,12 @@ fun MainScreen(
                             }
                         }
                         Spacer(modifier = Modifier.height(8.dp))
-                        LocationRow(
-                            locationState = locationState,
-                            isFetchingLocation = isFetchingLocation,
-                            onFetchLocation = {
-                                if (android.Manifest.permission.ACCESS_FINE_LOCATION.let { perm ->
-                                    androidx.core.content.ContextCompat.checkSelfPermission(context, perm) ==
-                                        android.content.pm.PackageManager.PERMISSION_GRANTED
-                                }) {
-                                    onFetchLocation()
-                                } else {
-                                    locationPermissionLauncher.launch(android.Manifest.permission.ACCESS_FINE_LOCATION)
-                                }
-                            },
-                            onClearLocation = onClearLocation
-                        )
+                        renderLocationRow()
                         Spacer(modifier = Modifier.height(12.dp))
                         Button(onClick = {
+                            if (isGpsDefaultEnabled && !skipLocationOnce && locationState == null && hasLocationPermission && !isFetchingLocation) {
+                                onFetchLocation()
+                            }
                             val now = Calendar.getInstance()
                             cal.timeInMillis = System.currentTimeMillis()
                             cal.set(Calendar.HOUR_OF_DAY, now.get(Calendar.HOUR_OF_DAY))
@@ -784,50 +814,105 @@ fun MainScreen(
 // ─── 위치 행 Composable ────────────────────────────────────────────────────────
 @Composable
 private fun LocationRow(
+    isGpsDefaultEnabled: Boolean,
+    hasPermission: Boolean,
+    skipLocationOnce: Boolean,
     locationState: LocationResult?,
     isFetchingLocation: Boolean,
+    onToggleGpsDefault: (Boolean) -> Unit,
     onFetchLocation: () -> Unit,
+    onSkipOnce: () -> Unit,
+    onUndoSkipOnce: () -> Unit,
     onClearLocation: () -> Unit
 ) {
+    val active = isGpsDefaultEnabled && !skipLocationOnce && locationState != null
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .background(
-                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                androidx.compose.foundation.shape.RoundedCornerShape(8.dp)
+                MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
+                RoundedCornerShape(8.dp)
             )
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
-            imageVector = if (locationState != null) Icons.Default.LocationOn else Icons.Default.LocationOff,
-            contentDescription = "위치",
-            tint = if (locationState != null) androidx.compose.ui.graphics.Color(0xFF4CAF50) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
+            imageVector = if (active || (isGpsDefaultEnabled && !skipLocationOnce)) Icons.Default.LocationOn else Icons.Default.LocationOff,
+            contentDescription = "GPS 위치",
+            tint = if (active) Color(0xFF4CAF50)
+            else if (isGpsDefaultEnabled && !skipLocationOnce) Accent
+            else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
             modifier = Modifier.size(18.dp)
         )
         Spacer(modifier = Modifier.width(8.dp))
-        Text(
-            text = when {
-                isFetchingLocation -> "📍 위치 가져오는 중..."
-                locationState != null -> "📍 ${locationState.locationName ?: String.format("%.4f, %.4f", locationState.latitude, locationState.longitude)}"
-                else -> "위치 기록 안 함"
-            },
-            style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.weight(1f),
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (locationState != null) 1f else 0.5f)
-        )
-        if (locationState != null) {
-            IconButton(onClick = onClearLocation, modifier = Modifier.size(28.dp)) {
-                Icon(Icons.Default.Close, contentDescription = "위치 지우기", modifier = Modifier.size(16.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = when {
+                    !isGpsDefaultEnabled && locationState == null -> "GPS 기본 기록 꺼짐"
+                    skipLocationOnce -> "이번 기록 위치 제외됨"
+                    isGpsDefaultEnabled && !hasPermission -> "GPS 위치 권한 필요"
+                    isFetchingLocation -> "📍 GPS 위치 확인 중..."
+                    locationState != null -> "📍 ${locationState.locationName ?: String.format(Locale.US, "%.4f, %.4f", locationState.latitude, locationState.longitude)}"
+                    else -> "📍 GPS 위치 대기 중"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (active || isFetchingLocation) 1f else 0.7f),
+                maxLines = 1
+            )
+            Text(
+                text = if (isGpsDefaultEnabled) "GPS 기본 기록 ON" else "수동 기록 모드",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        if (isGpsDefaultEnabled) {
+            if (!hasPermission) {
+                TextButton(
+                    onClick = onFetchLocation,
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                ) {
+                    Text("권한", style = MaterialTheme.typography.labelSmall)
+                }
+            } else if (skipLocationOnce) {
+                TextButton(
+                    onClick = onUndoSkipOnce,
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                ) {
+                    Text("포함", style = MaterialTheme.typography.labelSmall)
+                }
+            } else {
+                IconButton(
+                    onClick = onFetchLocation,
+                    enabled = !isFetchingLocation,
+                    modifier = Modifier.size(28.dp)
+                ) {
+                    Icon(Icons.Default.Refresh, contentDescription = "위치 새로고침", modifier = Modifier.size(16.dp))
+                }
+                if (locationState != null) {
+                    IconButton(onClick = onSkipOnce, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Default.Close, contentDescription = "이번 기록 위치 제외", modifier = Modifier.size(16.dp))
+                    }
+                }
             }
         } else {
-            androidx.compose.material3.TextButton(
-                onClick = onFetchLocation,
-                enabled = !isFetchingLocation,
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-            ) {
-                Text("위치 추가", style = MaterialTheme.typography.labelSmall)
+            if (locationState != null) {
+                IconButton(onClick = onClearLocation, modifier = Modifier.size(28.dp)) {
+                    Icon(Icons.Default.Close, contentDescription = "위치 지우기", modifier = Modifier.size(16.dp))
+                }
+            } else {
+                TextButton(
+                    onClick = onFetchLocation,
+                    enabled = !isFetchingLocation,
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                ) {
+                    Text("추가", style = MaterialTheme.typography.labelSmall)
+                }
             }
         }
+        Spacer(modifier = Modifier.width(4.dp))
+        Switch(
+            checked = isGpsDefaultEnabled,
+            onCheckedChange = onToggleGpsDefault
+        )
     }
 }

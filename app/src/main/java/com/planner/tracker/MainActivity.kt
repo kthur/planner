@@ -55,9 +55,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.planner.tracker.data.Entry
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.TableChart
 import com.planner.tracker.ui.screens.GoalsScreen
 import com.planner.tracker.ui.screens.MainScreen
+import com.planner.tracker.ui.screens.MapScreen
 import com.planner.tracker.ui.screens.StatsScreen
 import com.planner.tracker.ui.screens.ShareScreen
 import com.planner.tracker.ui.components.CategoryManageDialog
@@ -74,35 +76,41 @@ import java.util.Date
 import java.util.Locale
 
 class MainActivity : ComponentActivity() {
-    private val notificationPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { }
+    private var locationPermissionTrigger by mutableIntStateOf(0)
 
-    private val calendarPermissionLauncher = registerForActivityResult(
+    private val startupPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) { }
+    ) { permissions ->
+        val locationGranted = permissions[android.Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            permissions[android.Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (locationGranted) {
+            locationPermissionTrigger++
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
         createNotificationChannels()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-        }
-        calendarPermissionLauncher.launch(
-            arrayOf(
-                android.Manifest.permission.READ_CALENDAR,
-                android.Manifest.permission.WRITE_CALENDAR
-            )
-        )
+        val permissionsToRequest = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                add(android.Manifest.permission.POST_NOTIFICATIONS)
+            }
+            add(android.Manifest.permission.READ_CALENDAR)
+            add(android.Manifest.permission.WRITE_CALENDAR)
+            add(android.Manifest.permission.ACCESS_FINE_LOCATION)
+            add(android.Manifest.permission.ACCESS_COARSE_LOCATION)
+        }.toTypedArray()
+        startupPermissionLauncher.launch(permissionsToRequest)
 
         setContent {
             var isDarkMode by rememberSaveable { mutableStateOf(true) }
             PlannerTheme(darkTheme = isDarkMode) {
                 PlannerUI(
                     isDarkMode = isDarkMode,
-                    onToggleDarkMode = { isDarkMode = !isDarkMode }
+                    onToggleDarkMode = { isDarkMode = !isDarkMode },
+                    locationPermissionTrigger = locationPermissionTrigger
                 )
             }
         }
@@ -135,15 +143,21 @@ data class NavItem(val label: String, val icon: ImageVector)
 private val navItems = listOf(
     NavItem("기록", Icons.Default.EditNote),
     NavItem("통계", Icons.Default.BarChart),
+    NavItem("지도", Icons.Default.Map),
     NavItem("목표", Icons.Default.Flag),
     NavItem("공유", Icons.Default.Groups)
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PlannerUI(isDarkMode: Boolean, onToggleDarkMode: () -> Unit) {
+fun PlannerUI(
+    isDarkMode: Boolean,
+    onToggleDarkMode: () -> Unit,
+    locationPermissionTrigger: Int = 0
+) {
     val viewModel: PlannerViewModel = viewModel()
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    var focusedMapEntryId by rememberSaveable { mutableStateOf<Long?>(null) }
 
     val selectedDate by viewModel.selectedDate.collectAsState()
     val entries by viewModel.entriesForSelectedDate.collectAsState()
@@ -169,9 +183,17 @@ fun PlannerUI(isDarkMode: Boolean, onToggleDarkMode: () -> Unit) {
     val categories by viewModel.categories.collectAsState()
     val templates by viewModel.templates.collectAsState()
     val hourlyStats by viewModel.hourlyStats.collectAsState()
+    val isGpsDefaultEnabled by viewModel.isGpsDefaultEnabled.collectAsState()
     val locationState by viewModel.locationState.collectAsState()
     val isFetchingLocation by viewModel.isFetchingLocation.collectAsState()
+    val gpsEntries by viewModel.gpsEntries.collectAsState()
     val ctx = LocalContext.current
+
+    LaunchedEffect(locationPermissionTrigger) {
+        if (locationPermissionTrigger > 0) {
+            viewModel.fetchCurrentLocationIfDefault()
+        }
+    }
 
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
@@ -316,8 +338,9 @@ fun PlannerUI(isDarkMode: Boolean, onToggleDarkMode: () -> Unit) {
                             }
                         }
                         1 -> Text("통계", style = MaterialTheme.typography.titleLarge)
-                        2 -> Text("목표", style = MaterialTheme.typography.titleLarge)
-                        3 -> Text("공유 공간", style = MaterialTheme.typography.titleLarge)
+                        2 -> Text("GPS 지도", style = MaterialTheme.typography.titleLarge)
+                        3 -> Text("목표", style = MaterialTheme.typography.titleLarge)
+                        4 -> Text("공유 공간", style = MaterialTheme.typography.titleLarge)
                     }
                 },
                 actions = {
@@ -347,7 +370,7 @@ fun PlannerUI(isDarkMode: Boolean, onToggleDarkMode: () -> Unit) {
                                 IconButton(onClick = { csvExportLauncher.launch("planner_export_${System.currentTimeMillis()}.csv") }) { Icon(Icons.Default.TableChart, contentDescription = "CSV 내보내기", tint = Accent) }
                             }
                         }
-                        2 -> {
+                        3 -> {
                             TextButton(onClick = { showCategoryManageDialog = true }) {
                                 Text("카테고리 관리", color = Accent)
                             }
@@ -382,8 +405,8 @@ fun PlannerUI(isDarkMode: Boolean, onToggleDarkMode: () -> Unit) {
                 0 -> MainScreen(
                     categories = categories,
                     selectedDate = selectedDate,
-                    onAddEntry = { cat, min, note, s, e, type, count, photo, lat, lng, locName ->
-                        viewModel.addEntry(cat, min, note, s, e, type, count, photo, lat, lng, locName)
+                    onAddEntry = { cat, min, note, s, e, type, count, photo, lat, lng, locName, skipAuto ->
+                        viewModel.addEntry(cat, min, note, s, e, type, count, photo, lat, lng, locName, skipAuto)
                     },
                     isTracking = isTracking,
                     elapsedSeconds = elapsedSeconds,
@@ -396,11 +419,13 @@ fun PlannerUI(isDarkMode: Boolean, onToggleDarkMode: () -> Unit) {
                     onDeleteTemplate = { viewModel.deleteTemplate(it) },
                     onUseTemplate = { viewModel.useTemplate(it) },
                     onStartTracking = { cats, displays, note, timerMinutes, photo -> viewModel.startTracking(cats, displays, note, timerMinutes, photo) },
-                    onStopTrackingAndSave = { cats, note, photo, lat, lng, locName ->
-                        viewModel.stopTrackingAndSave(cats, note, photo, lat, lng, locName)
+                    onStopTrackingAndSave = { cats, note, photo, lat, lng, locName, skipAuto ->
+                        viewModel.stopTrackingAndSave(cats, note, photo, lat, lng, locName, skipAuto)
                     },
                     onCancelTracking = { viewModel.cancelTracking() },
                     onClearAlarm = { viewModel.clearAlarmTriggered() },
+                    isGpsDefaultEnabled = isGpsDefaultEnabled,
+                    onSetGpsDefaultEnabled = { viewModel.setGpsDefaultEnabled(it) },
                     locationState = locationState,
                     isFetchingLocation = isFetchingLocation,
                     onFetchLocation = { viewModel.fetchCurrentLocation() },
@@ -421,7 +446,7 @@ fun PlannerUI(isDarkMode: Boolean, onToggleDarkMode: () -> Unit) {
                     monthlyDailyCategoryMap = monthlyDailyCategoryMap,
                     onMonthChange = { y, m -> viewModel.setCurrentMonth(y, m) },
                     onDateSelected = { viewModel.setSelectedDate(it) },
-                    onNavigateToGoals = { selectedTab = 2 },
+                    onNavigateToGoals = { selectedTab = 3 },
                     currentStreak = currentStreak,
                     longestStreak = longestStreak,
                     hourlyStats = hourlyStats,
@@ -431,9 +456,24 @@ fun PlannerUI(isDarkMode: Boolean, onToggleDarkMode: () -> Unit) {
                     selectedEntry = selectedStatsEntry,
                     onSelectEntry = { selectedStatsEntry = it },
                     onUpdateEntry = { viewModel.updateEntry(it) },
-                    onDeleteEntry = { viewModel.deleteEntry(it) }
+                    onDeleteEntry = { viewModel.deleteEntry(it) },
+                    onOpenEntryOnMap = { entry ->
+                        focusedMapEntryId = entry.id
+                        selectedTab = 2
+                    }
                 )
-                2 -> GoalsScreen(
+                2 -> MapScreen(
+                    gpsEntries = gpsEntries,
+                    categories = categories,
+                    selectedDate = selectedDate,
+                    currentYear = yearly,
+                    currentMonth = monthly,
+                    locationState = locationState,
+                    onFetchLocation = { viewModel.fetchCurrentLocation() },
+                    focusedEntryId = focusedMapEntryId,
+                    onConsumeFocusedEntry = { focusedMapEntryId = null }
+                )
+                3 -> GoalsScreen(
                     categories = categories,
                     currentYear = yearly,
                     currentMonth = monthly,
@@ -442,7 +482,7 @@ fun PlannerUI(isDarkMode: Boolean, onToggleDarkMode: () -> Unit) {
                     onUpsertGoal = { viewModel.upsertGoal(it) },
                     onDeleteGoal = { viewModel.deleteGoal(it) }
                 )
-                3 -> ShareScreen(
+                4 -> ShareScreen(
                     viewModel = viewModel,
                     categories = categories
                 )

@@ -53,6 +53,7 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
     companion object {
         private const val PREFS_TRACKER        = "tracker_prefs"
         private const val PREFS_GOAL_REMINDER  = "goal_reminder_prefs"
+        private const val PREFS_GPS            = "gps_prefs"
 
         private const val KEY_IS_TRACKING       = "is_tracking"
         private const val KEY_START_ELAPSED     = "start_elapsed"
@@ -63,6 +64,7 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
         private const val KEY_CATEGORY_DISPLAYS = "category_displays"
         private const val KEY_PHOTO_URI         = "photo_uri"
         private const val KEY_LAST_NOTIFIED_KEY = "last_notified_key"  // "YYYY-DDD" 형식
+        private const val KEY_GPS_DEFAULT_ENABLED = "gps_default_enabled"
     }
 
     private val repository: Repository
@@ -104,11 +106,19 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
     val isTracking: StateFlow<Boolean> = _isTracking
 
     // ─── 위치 상태 ────────────────────────────────────────────────────────────
+    private val _isGpsDefaultEnabled = MutableStateFlow(
+        application.getSharedPreferences(PREFS_GPS, Context.MODE_PRIVATE)
+            .getBoolean(KEY_GPS_DEFAULT_ENABLED, true)
+    )
+    val isGpsDefaultEnabled: StateFlow<Boolean> = _isGpsDefaultEnabled
+
     private val _locationState = MutableStateFlow<LocationResult?>(null)
     val locationState: StateFlow<LocationResult?> = _locationState
 
     private val _isFetchingLocation = MutableStateFlow(false)
     val isFetchingLocation: StateFlow<Boolean> = _isFetchingLocation
+
+    val gpsEntries: StateFlow<List<Entry>>
 
     private val _elapsedSeconds = MutableStateFlow(0L)
     val elapsedSeconds: StateFlow<Long> = _elapsedSeconds
@@ -171,6 +181,14 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
             val dayRange = Repository.getDayRange(date)
             repository.getHourlyStatsInRange(dayRange.first, dayRange.second)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+        gpsEntries = repository.getGpsEntries().stateIn(
+            viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList()
+        )
+
+        if (_isGpsDefaultEnabled.value && LocationHelper.hasLocationPermission(application)) {
+            fetchCurrentLocation()
+        }
 
         categories = repository.getAllCategories().stateIn(
             viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList()
@@ -314,8 +332,32 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
         _currentMonth.value = month
     }
 
-    fun addEntry(category: String, minutes: Int, note: String, startTime: Long = 0, endTime: Long = 0, entryType: String = "DURATION", count: Int = 0, photoUri: String? = null, latitude: Double? = null, longitude: Double? = null, locationName: String? = null) {
+    fun addEntry(
+        category: String,
+        minutes: Int,
+        note: String,
+        startTime: Long = 0,
+        endTime: Long = 0,
+        entryType: String = "DURATION",
+        count: Int = 0,
+        photoUri: String? = null,
+        latitude: Double? = null,
+        longitude: Double? = null,
+        locationName: String? = null,
+        skipAutoLocation: Boolean = false
+    ) {
         viewModelScope.launch {
+            val ctx = getApplication<Application>()
+            val resolvedLoc = if (latitude != null && longitude != null) {
+                LocationResult(latitude, longitude, locationName)
+            } else if (!skipAutoLocation && _isGpsDefaultEnabled.value && LocationHelper.hasLocationPermission(ctx)) {
+                _locationState.value ?: LocationHelper.getCurrentLocation(ctx)?.also {
+                    _locationState.value = it
+                }
+            } else {
+                null
+            }
+
             val dayRange = Repository.getDayRange(if (startTime > 0) startTime else _selectedDate.value)
             val catInfo = repository.getCategoryByName(category)
             val displayName = catInfo?.displayName ?: category
@@ -330,9 +372,9 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
                 entryType = entryType,
                 count = count,
                 photoUri = photoUri,
-                latitude = latitude,
-                longitude = longitude,
-                locationName = locationName
+                latitude = resolvedLoc?.latitude,
+                longitude = resolvedLoc?.longitude,
+                locationName = resolvedLoc?.locationName
             )
 
             val eventId = CalendarSyncManager.addEvent(getApplication(), tempEntry, displayName)
@@ -490,7 +532,15 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun stopTrackingAndSave(categories: Set<String>, note: String, photoUri: String? = null, latitude: Double? = null, longitude: Double? = null, locationName: String? = null): Pair<Long, Long>? {
+    fun stopTrackingAndSave(
+        categories: Set<String>,
+        note: String,
+        photoUri: String? = null,
+        latitude: Double? = null,
+        longitude: Double? = null,
+        locationName: String? = null,
+        skipAutoLocation: Boolean = false
+    ): Pair<Long, Long>? {
         trackingJob?.cancel()
         trackingJob = null
         val ctx = getApplication<Application>()
@@ -522,7 +572,18 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
 
         if (minutes > 0 && categories.isNotEmpty()) {
             val dayRange = Repository.getDayRange(startWallClock)
+            val cachedLoc = _locationState.value
             viewModelScope.launch {
+                val resolvedLoc = if (latitude != null && longitude != null) {
+                    LocationResult(latitude, longitude, locationName)
+                } else if (!skipAutoLocation && _isGpsDefaultEnabled.value && LocationHelper.hasLocationPermission(ctx)) {
+                    cachedLoc ?: LocationHelper.getCurrentLocation(ctx)?.also {
+                        _locationState.value = it
+                    }
+                } else {
+                    null
+                }
+
                 categories.forEach { category ->
                     val catInfo = repository.getCategoryByName(category)
                     val displayName = catInfo?.displayName ?: category
@@ -535,9 +596,9 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
                         startTime = startWallClock,
                         endTime = endTimeValue,
                         photoUri = photoUri,
-                        latitude = latitude,
-                        longitude = longitude,
-                        locationName = locationName
+                        latitude = resolvedLoc?.latitude,
+                        longitude = resolvedLoc?.longitude,
+                        locationName = resolvedLoc?.locationName
                     )
 
                     val eventId = CalendarSyncManager.addEvent(getApplication(), tempEntry, displayName)
@@ -576,14 +637,35 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     // ─── 위치 가져오기 ────────────────────────────────────────────────────────
+    fun setGpsDefaultEnabled(enabled: Boolean) {
+        _isGpsDefaultEnabled.value = enabled
+        getApplication<Application>()
+            .getSharedPreferences(PREFS_GPS, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_GPS_DEFAULT_ENABLED, enabled)
+            .apply()
+        if (enabled) {
+            if (LocationHelper.hasLocationPermission(getApplication())) {
+                fetchCurrentLocation()
+            }
+        } else {
+            _locationState.value = null
+        }
+    }
+
     fun fetchCurrentLocation() {
         viewModelScope.launch {
             _isFetchingLocation.value = true
-            _locationState.value = null
             val ctx = getApplication<Application>()
             val result = LocationHelper.getCurrentLocation(ctx)
             _locationState.value = result
             _isFetchingLocation.value = false
+        }
+    }
+
+    fun fetchCurrentLocationIfDefault() {
+        if (_isGpsDefaultEnabled.value && LocationHelper.hasLocationPermission(getApplication())) {
+            fetchCurrentLocation()
         }
     }
 
@@ -904,10 +986,11 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             val entries = repository.getEntriesBetweenOnce(0L, Long.MAX_VALUE)
             val sb = StringBuilder()
-            sb.appendLine("date,category,minutes,count,entryType,note,startTime,endTime")
+            sb.appendLine("date,category,minutes,count,entryType,note,startTime,endTime,latitude,longitude,locationName")
             entries.forEach { e ->
                 val dateStr = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(e.date))
-                sb.appendLine("${dateStr},${e.category},${e.minutes},${e.count},${e.entryType},\"${e.note.replace("\"", "\"\"")}\",${e.startTime},${e.endTime}")
+                val locName = e.locationName?.replace("\"", "\"\"") ?: ""
+                sb.appendLine("${dateStr},${e.category},${e.minutes},${e.count},${e.entryType},\"${e.note.replace("\"", "\"\"")}\",${e.startTime},${e.endTime},${e.latitude ?: ""},${e.longitude ?: ""},\"${locName}\"")
             }
             onResult(sb.toString())
         }
@@ -933,6 +1016,9 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
                         put("entryType", e.entryType)
                         put("count", e.count)
                         if (e.photoUri != null) put("photoUri", e.photoUri) else put("photoUri", JSONObject.NULL)
+                        if (e.latitude != null) put("latitude", e.latitude) else put("latitude", JSONObject.NULL)
+                        if (e.longitude != null) put("longitude", e.longitude) else put("longitude", JSONObject.NULL)
+                        if (e.locationName != null) put("locationName", e.locationName) else put("locationName", JSONObject.NULL)
                     }
                     entriesArray.put(obj)
                 }
@@ -981,7 +1067,10 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
                         endTime = obj.optLong("endTime", 0L),
                         entryType = obj.optString("entryType", "DURATION"),
                         count = obj.optInt("count", 0),
-                        photoUri = if (obj.isNull("photoUri")) null else obj.optString("photoUri").takeIf { it.isNotEmpty() }
+                        photoUri = if (obj.isNull("photoUri")) null else obj.optString("photoUri").takeIf { it.isNotEmpty() },
+                        latitude = if (obj.isNull("latitude") || !obj.has("latitude")) null else obj.optDouble("latitude").takeIf { !it.isNaN() },
+                        longitude = if (obj.isNull("longitude") || !obj.has("longitude")) null else obj.optDouble("longitude").takeIf { !it.isNaN() },
+                        locationName = if (obj.isNull("locationName") || !obj.has("locationName")) null else obj.optString("locationName").takeIf { it.isNotEmpty() }
                     )
                     repository.insertEntry(entry)
                 }
