@@ -87,6 +87,9 @@ import androidx.compose.ui.unit.dp
 import com.planner.tracker.data.CategoryEntity
 import com.planner.tracker.data.Entry
 import com.planner.tracker.ui.components.CategorySelector
+import com.planner.tracker.ui.components.EntryCard
+import com.planner.tracker.ui.components.EntryDeleteConfirmDialog
+import com.planner.tracker.ui.components.EntryEditDialog
 import com.planner.tracker.ui.components.TimePickerDialogScreen
 import com.planner.tracker.ui.theme.Accent
 import com.planner.tracker.ui.theme.categoryColorFromHex
@@ -120,8 +123,13 @@ fun MainScreen(
     locationState: LocationResult? = null,
     isFetchingLocation: Boolean = false,
     onFetchLocation: () -> Unit = {},
-    onClearLocation: () -> Unit = {}
+    onClearLocation: () -> Unit = {},
+    dailyEntries: List<Entry> = emptyList(),
+    onUpdateEntry: (Entry) -> Unit = {},
+    onDeleteEntry: (Entry) -> Unit = {}
 ) {
+    var editingEntry by remember { mutableStateOf<Entry?>(null) }
+    var deletingEntry by remember { mutableStateOf<Entry?>(null) }
     var showStartTimePicker by remember { mutableStateOf(false) }
     var showEndTimePicker by remember { mutableStateOf(false) }
     var showTemplateDialog by remember { mutableStateOf(false) }
@@ -391,6 +399,32 @@ fun MainScreen(
             title = { Text("⏰ 타이머 완료") },
             text = { Text("설정한 ${timerMinutes}분이 지났습니다!") },
             confirmButton = { TextButton(onClick = { showAlarmDialog = false; onClearAlarm() }) { Text("확인") } }
+        )
+    }
+
+    editingEntry?.let { target ->
+        EntryEditDialog(
+            entry = target,
+            categories = categories,
+            onDismiss = { editingEntry = null },
+            onConfirm = { updated ->
+                onUpdateEntry(updated)
+                editingEntry = null
+                android.widget.Toast.makeText(context, "기록이 수정되었습니다", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+
+    deletingEntry?.let { target ->
+        EntryDeleteConfirmDialog(
+            entry = target,
+            categoryInfoMap = categoryInfoMap,
+            onDismiss = { deletingEntry = null },
+            onConfirm = {
+                onDeleteEntry(target)
+                deletingEntry = null
+                android.widget.Toast.makeText(context, "기록이 삭제되었습니다", android.widget.Toast.LENGTH_SHORT).show()
+            }
         )
     }
 
@@ -893,6 +927,46 @@ fun MainScreen(
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("시작")
                         }
+                    }
+                }
+            }
+        }
+
+        if (dailyEntries.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(16.dp))
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "기록 내역 (${dailyEntries.size}건)",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "항목을 눌러 수정",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    dailyEntries.forEach { entry ->
+                        EntryCard(
+                            entry = entry,
+                            categoryInfo = categoryInfoMap,
+                            isSelected = true,
+                            onEdit = { editingEntry = entry },
+                            onDelete = { deletingEntry = entry },
+                            onIncrement = if (entry.count > 0) {{ onUpdateEntry(entry.copy(count = entry.count + 1)) }} else null,
+                            onDecrement = if (entry.count > 0 && entry.count > 1) {{ onUpdateEntry(entry.copy(count = entry.count - 1)) }} else null,
+                            modifier = Modifier.clickable { editingEntry = entry }
+                        )
                     }
                 }
             }

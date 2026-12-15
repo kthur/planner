@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -53,6 +54,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.planner.tracker.data.CategoryEntity
 import com.planner.tracker.data.Entry
@@ -76,7 +78,10 @@ fun EntryEditDialog(
     var editNote by remember(entry) { mutableStateOf(entry.note) }
     val isEvent = entry.entryType == "EVENT"
     val isCount = entry.entryType == "COUNT" || entry.count > 0
+    val hasStartEndRange = entry.startTime > 0 && entry.endTime > 0
     var editCount by remember(entry) { mutableIntStateOf(if (entry.count > 0) entry.count else 1) }
+    var editHours by remember(entry) { mutableStateOf(if (entry.minutes / 60 > 0) (entry.minutes / 60).toString() else "") }
+    var editMinsOnly by remember(entry) { mutableStateOf((entry.minutes % 60).toString()) }
 
     var editStartTime by remember(entry) { mutableLongStateOf(if (entry.startTime > 0) entry.startTime else System.currentTimeMillis()) }
     var editEndTime by remember(entry) { mutableLongStateOf(if (entry.endTime > 0) entry.endTime else System.currentTimeMillis()) }
@@ -216,6 +221,13 @@ fun EntryEditDialog(
         title = { Text("항목 수정") },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    text = "카테고리 변경",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Spacer(modifier = Modifier.height(6.dp))
                 CategorySelector(categories = categories, selected = editCat, onSelect = { editCat = it })
                 Spacer(modifier = Modifier.height(8.dp))
 
@@ -257,7 +269,7 @@ fun EntryEditDialog(
                             Icon(Icons.Default.Add, contentDescription = "횟수 증가", tint = Accent)
                         }
                     }
-                } else {
+                } else if (hasStartEndRange) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -284,6 +296,29 @@ fun EntryEditDialog(
                                 Text(timeFormat.format(Date(editEndTime)), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Accent)
                             }
                         }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = editHours,
+                            onValueChange = { editHours = it.filter { c -> c.isDigit() } },
+                            label = { Text("시간") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.weight(1f),
+                            singleLine = true
+                        )
+                        OutlinedTextField(
+                            value = editMinsOnly,
+                            onValueChange = { editMinsOnly = it.filter { c -> c.isDigit() } },
+                            label = { Text("분") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.weight(1f),
+                            singleLine = true
+                        )
                     }
                 }
                 Spacer(modifier = Modifier.height(8.dp))
@@ -427,14 +462,18 @@ fun EntryEditDialog(
                         )
                     )
                     else -> {
-                        val mins = if (editEndTime > editStartTime) ((editEndTime - editStartTime) / 60000).toInt() else entry.minutes
+                        val mins = if (hasStartEndRange) {
+                            if (editEndTime > editStartTime) ((editEndTime - editStartTime) / 60000).toInt() else entry.minutes
+                        } else {
+                            ((editHours.toIntOrNull() ?: 0) * 60 + (editMinsOnly.toIntOrNull() ?: 0)).coerceAtLeast(1)
+                        }
                         onConfirm(
                             entry.copy(
                                 category = editCat,
                                 note = editNote,
                                 minutes = mins,
-                                startTime = editStartTime,
-                                endTime = editEndTime,
+                                startTime = if (hasStartEndRange) editStartTime else 0L,
+                                endTime = if (hasStartEndRange) editEndTime else 0L,
                                 photoUri = editPhotoUri,
                                 latitude = editLatitude,
                                 longitude = editLongitude,

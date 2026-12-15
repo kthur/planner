@@ -454,7 +454,10 @@ fun PlannerUI(
                     locationState = locationState,
                     isFetchingLocation = isFetchingLocation,
                     onFetchLocation = { viewModel.fetchCurrentLocation() },
-                    onClearLocation = { viewModel.clearLocation() }
+                    onClearLocation = { viewModel.clearLocation() },
+                    dailyEntries = entries,
+                    onUpdateEntry = { viewModel.updateEntry(it) },
+                    onDeleteEntry = { viewModel.deleteEntry(it) }
                 )
                 1 -> StatsScreen(
                     categories = categories,
