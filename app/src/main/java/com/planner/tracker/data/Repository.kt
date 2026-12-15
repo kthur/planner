@@ -66,6 +66,8 @@ class Repository(
 
     suspend fun getAllDistinctDates(): List<Long> = entryDao.getAllDistinctDates()
 
+    fun getGpsEntries(): Flow<List<Entry>> = entryDao.getGpsEntries()
+
     fun getHourlyStatsInRange(start: Long, end: Long): Flow<List<HourStat>> =
         entryDao.getHourlyStatsInRange(start, end)
 

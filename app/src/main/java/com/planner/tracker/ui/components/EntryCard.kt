@@ -55,6 +55,7 @@ fun EntryCard(
     onToggleSelect: (() -> Unit)? = null,
     onEdit: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
+    onLocationClick: ((Entry) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val cat = categoryInfo[entry.category]
@@ -135,32 +136,37 @@ fun EntryCard(
                 if (entry.note.isNotBlank()) {
                     Text(text = entry.note, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium, fontSize = 12.sp, maxLines = 1)
                 }
-                if (!entry.locationName.isNullOrBlank() || (entry.latitude != null && entry.longitude != null)) {
+                val hasGps = entry.latitude != null && entry.longitude != null
+                val locationDisplay = entry.locationName?.takeIf { it.isNotBlank() }
+                    ?: if (hasGps) String.format(Locale.US, "%.4f, %.4f", entry.latitude, entry.longitude) else null
+                if (locationDisplay != null) {
                     val context = LocalContext.current
-                    val locLabel = entry.locationName?.takeIf { it.isNotBlank() }
-                        ?: String.format("%.4f, %.4f", entry.latitude, entry.longitude)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .clip(RoundedCornerShape(4.dp))
                             .clickable {
-                                val uriStr = if (entry.latitude != null && entry.longitude != null) {
-                                    "geo:${entry.latitude},${entry.longitude}?q=${entry.latitude},${entry.longitude}(${android.net.Uri.encode(locLabel)})"
+                                if (hasGps && onLocationClick != null) {
+                                    onLocationClick(entry)
                                 } else {
-                                    "geo:0,0?q=${android.net.Uri.encode(locLabel)}"
-                                }
-                                val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(uriStr))
-                                try {
-                                    context.startActivity(intent)
-                                } catch (_: Exception) {
-                                    android.widget.Toast.makeText(context, "지도 앱을 열 수 없습니다", android.widget.Toast.LENGTH_SHORT).show()
+                                    val uriStr = if (hasGps) {
+                                        "geo:${entry.latitude},${entry.longitude}?q=${entry.latitude},${entry.longitude}(${android.net.Uri.encode(locationDisplay)})"
+                                    } else {
+                                        "geo:0,0?q=${android.net.Uri.encode(locationDisplay)}"
+                                    }
+                                    val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(uriStr))
+                                    try {
+                                        context.startActivity(intent)
+                                    } catch (_: Exception) {
+                                        android.widget.Toast.makeText(context, "지도 앱을 열 수 없습니다", android.widget.Toast.LENGTH_SHORT).show()
+                                    }
                                 }
                             }
                             .padding(vertical = 2.dp)
                     ) {
                         Icon(Icons.Default.LocationOn, contentDescription = "지도에서 보기", tint = Color(0xFF4CAF50), modifier = Modifier.size(12.dp))
                         Spacer(modifier = Modifier.width(2.dp))
-                        Text(text = locLabel, color = Color(0xFF4CAF50), style = MaterialTheme.typography.bodySmall, fontSize = 11.sp, maxLines = 1)
+                        Text(text = locationDisplay, color = Color(0xFF4CAF50), style = MaterialTheme.typography.bodySmall, fontSize = 11.sp, maxLines = 1)
                     }
                 }
                 if (isSelected && (onEdit != null || onDelete != null)) {

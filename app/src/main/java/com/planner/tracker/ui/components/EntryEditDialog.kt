@@ -78,12 +78,6 @@ fun EntryEditDialog(
     val isCount = entry.entryType == "COUNT" || entry.count > 0
     var editCount by remember(entry) { mutableIntStateOf(if (entry.count > 0) entry.count else 1) }
 
-    var editLat by remember(entry) { mutableStateOf(entry.latitude) }
-    var editLng by remember(entry) { mutableStateOf(entry.longitude) }
-    var editLocationName by remember(entry) { mutableStateOf(entry.locationName) }
-    var isFetchingLocation by remember { mutableStateOf(false) }
-    val coroutineScope = rememberCoroutineScope()
-
     var editStartTime by remember(entry) { mutableLongStateOf(if (entry.startTime > 0) entry.startTime else System.currentTimeMillis()) }
     var editEndTime by remember(entry) { mutableLongStateOf(if (entry.endTime > 0) entry.endTime else System.currentTimeMillis()) }
     var showEditStartTimePicker by remember { mutableStateOf(false) }
@@ -91,7 +85,12 @@ fun EntryEditDialog(
     val cal = remember { Calendar.getInstance() }
 
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var editPhotoUri by remember(entry) { mutableStateOf(entry.photoUri) }
+    var editLatitude by remember(entry) { mutableStateOf(entry.latitude) }
+    var editLongitude by remember(entry) { mutableStateOf(entry.longitude) }
+    var editLocationName by remember(entry) { mutableStateOf(entry.locationName) }
+    var isFetchingEditLoc by remember { mutableStateOf(false) }
     var showPhotoDialog by remember { mutableStateOf(false) }
     var tempPhotoPath by rememberSaveable { mutableStateOf("") }
     val newPhotosCreated = remember { mutableStateListOf<String>() }
@@ -100,15 +99,15 @@ fun EntryEditDialog(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            coroutineScope.launch {
-                isFetchingLocation = true
+            scope.launch {
+                isFetchingEditLoc = true
                 val res = LocationHelper.getCurrentLocation(context)
                 if (res != null) {
-                    editLat = res.latitude
-                    editLng = res.longitude
+                    editLatitude = res.latitude
+                    editLongitude = res.longitude
                     editLocationName = res.locationName ?: String.format("%.4f, %.4f", res.latitude, res.longitude)
                 }
-                isFetchingLocation = false
+                isFetchingEditLoc = false
             }
         }
     }
@@ -299,20 +298,20 @@ fun EntryEditDialog(
                     Text("위치 정보", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                     Row {
                         TextButton(
-                            enabled = !isFetchingLocation,
+                            enabled = !isFetchingEditLoc,
                             onClick = {
                                 val perm = android.Manifest.permission.ACCESS_FINE_LOCATION
                                 if (androidx.core.content.ContextCompat.checkSelfPermission(context, perm) ==
                                     android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                                    coroutineScope.launch {
-                                        isFetchingLocation = true
+                                    scope.launch {
+                                        isFetchingEditLoc = true
                                         val res = LocationHelper.getCurrentLocation(context)
                                         if (res != null) {
-                                            editLat = res.latitude
-                                            editLng = res.longitude
+                                            editLatitude = res.latitude
+                                            editLongitude = res.longitude
                                             editLocationName = res.locationName ?: String.format("%.4f, %.4f", res.latitude, res.longitude)
                                         }
-                                        isFetchingLocation = false
+                                        isFetchingEditLoc = false
                                     }
                                 } else {
                                     locationPermissionLauncher.launch(perm)
@@ -321,12 +320,12 @@ fun EntryEditDialog(
                         ) {
                             Icon(Icons.Default.LocationOn, contentDescription = null, tint = Color(0xFF4CAF50))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text(if (isFetchingLocation) "가져오는 중..." else "현재 위치")
+                            Text(if (isFetchingEditLoc) "가져오는 중..." else "현재 위치")
                         }
-                        if (!editLocationName.isNullOrBlank() || editLat != null) {
+                        if (!editLocationName.isNullOrBlank() || editLatitude != null) {
                             IconButton(onClick = {
-                                editLat = null
-                                editLng = null
+                                editLatitude = null
+                                editLongitude = null
                                 editLocationName = null
                             }) {
                                 Icon(Icons.Default.Close, contentDescription = "위치 삭제")
@@ -334,7 +333,7 @@ fun EntryEditDialog(
                         }
                     }
                 }
-                if (!editLocationName.isNullOrBlank() || editLat != null) {
+                if (!editLocationName.isNullOrBlank() || editLatitude != null) {
                     OutlinedTextField(
                         value = editLocationName ?: "",
                         onValueChange = { editLocationName = it },
@@ -411,8 +410,8 @@ fun EntryEditDialog(
                             startTime = editStartTime,
                             endTime = 0L,
                             photoUri = editPhotoUri,
-                            latitude = editLat,
-                            longitude = editLng,
+                            latitude = editLatitude,
+                            longitude = editLongitude,
                             locationName = cleanLocName
                         )
                     )
@@ -422,8 +421,8 @@ fun EntryEditDialog(
                             note = editNote,
                             count = editCount,
                             photoUri = editPhotoUri,
-                            latitude = editLat,
-                            longitude = editLng,
+                            latitude = editLatitude,
+                            longitude = editLongitude,
                             locationName = cleanLocName
                         )
                     )
@@ -437,8 +436,8 @@ fun EntryEditDialog(
                                 startTime = editStartTime,
                                 endTime = editEndTime,
                                 photoUri = editPhotoUri,
-                                latitude = editLat,
-                                longitude = editLng,
+                                latitude = editLatitude,
+                                longitude = editLongitude,
                                 locationName = cleanLocName
                             )
                         )

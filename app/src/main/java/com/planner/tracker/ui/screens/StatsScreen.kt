@@ -110,7 +110,8 @@ fun StatsScreen(
     onUpdateEntry: (Entry) -> Unit = {},
     onDeleteEntry: (Entry) -> Unit = {},
     onRequestEdit: (Entry) -> Unit = {},
-    onRequestDelete: (Entry) -> Unit = {}
+    onRequestDelete: (Entry) -> Unit = {},
+    onOpenEntryOnMap: ((Entry) -> Unit)? = null
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var year by remember(currentYear) { mutableIntStateOf(currentYear) }
@@ -465,6 +466,7 @@ fun StatsScreen(
                                             },
                                             onEdit = { onRequestEdit(entry) },
                                             onDelete = { onRequestDelete(entry) },
+                                            onLocationClick = onOpenEntryOnMap,
                                             onIncrement = if (entry.count > 0) {{ onUpdateEntry(entry.copy(count = entry.count + 1)) }} else null,
                                             onDecrement = if (entry.count > 0 && entry.count > 1) {{ onUpdateEntry(entry.copy(count = entry.count - 1)) }} else null,
                                             modifier = Modifier.clickable {

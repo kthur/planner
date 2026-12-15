@@ -60,6 +60,9 @@ interface EntryDao {
     @Query("SELECT DISTINCT date FROM entries ORDER BY date DESC")
     suspend fun getAllDistinctDates(): List<Long>
 
+    @Query("SELECT * FROM entries WHERE latitude IS NOT NULL AND longitude IS NOT NULL ORDER BY CASE WHEN startTime > 0 THEN startTime ELSE date END DESC, id DESC")
+    fun getGpsEntries(): Flow<List<Entry>>
+
     @Query("""
         SELECT CAST(strftime('%H', datetime((CASE WHEN startTime > 0 THEN startTime ELSE date END) / 1000, 'unixepoch', 'localtime')) AS INTEGER) as hour,
                SUM(minutes) as totalMinutes
