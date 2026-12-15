@@ -17,9 +17,11 @@ import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -40,6 +42,10 @@ fun SettingsDialog(
     onToggleDarkMode: () -> Unit,
     autoLocationEnabled: Boolean,
     onToggleAutoLocation: (Boolean) -> Unit,
+    reminderEnabled: Boolean,
+    onToggleReminder: (Boolean) -> Unit,
+    reminderHour: Int,
+    onChangeReminderHour: (Int) -> Unit,
     onOpenCalendarSettings: () -> Unit,
     onOpenCategoryManage: () -> Unit,
     onExportJson: () -> Unit,
@@ -101,6 +107,46 @@ fun SettingsDialog(
                         }
                     }
                     Switch(checked = autoLocationEnabled, onCheckedChange = onToggleAutoLocation)
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onToggleReminder(!reminderEnabled) }
+                        .padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Default.Notifications, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column {
+                            Text("미활동 리마인더 알림", style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                "오늘 기록이 없으면 설정된 시간 이후에 알립니다",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Switch(checked = reminderEnabled, onCheckedChange = onToggleReminder)
+                }
+
+                if (reminderEnabled) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 36.dp, bottom = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(18, 20, 21).forEach { hour ->
+                            FilterChip(
+                                selected = reminderHour == hour,
+                                onClick = { onChangeReminderHour(hour) },
+                                label = { Text("${hour}시") }
+                            )
+                        }
+                    }
                 }
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))

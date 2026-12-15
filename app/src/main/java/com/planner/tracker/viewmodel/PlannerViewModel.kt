@@ -409,12 +409,12 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun deleteEntry(entry: Entry) {
+    fun deleteEntry(entry: Entry, deletePhotoFile: Boolean = true) {
         viewModelScope.launch {
             if (entry.calendarEventId != null) {
                 CalendarSyncManager.deleteEvent(getApplication(), entry.calendarEventId)
             }
-            if (!entry.photoUri.isNullOrEmpty()) {
+            if (deletePhotoFile && !entry.photoUri.isNullOrEmpty()) {
                 val file = java.io.File(java.io.File(getApplication<Application>().filesDir, "photos"), entry.photoUri)
                 if (file.exists()) file.delete()
             }
@@ -424,6 +424,17 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
             if (profile?.groupId != null) {
                 CloudService.deleteSyncedEntry(profile.groupId, entry.id)
             }
+        }
+    }
+
+    fun restoreEntry(entry: Entry) {
+        viewModelScope.launch {
+            val catInfo = repository.getCategoryByName(entry.category)
+            val displayName = catInfo?.displayName ?: entry.category
+            val eventId = CalendarSyncManager.addEvent(getApplication(), entry, displayName)
+            val restored = entry.copy(id = 0, calendarEventId = eventId)
+            val insertedId = repository.insertEntry(restored)
+            syncEntryToCloud(restored.copy(id = insertedId))
         }
     }
 
@@ -654,6 +665,10 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun setPresetLocation(latitude: Double, longitude: Double, locationName: String?) {
+        _locationState.value = LocationResult(latitude, longitude, locationName)
+    }
+
     fun fetchCurrentLocation() {
         viewModelScope.launch {
             _isFetchingLocation.value = true
@@ -808,14 +823,25 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun addTemplate(name: String, category: String, note: String, durationMinutes: Int) {
+    fun addTemplate(
+        name: String,
+        category: String,
+        note: String,
+        durationMinutes: Int,
+        entryType: String = "DURATION",
+        defaultCount: Int = 1,
+        locationName: String? = null
+    ) {
         viewModelScope.launch {
             templateDao.insert(
                 Template(
                     name = name,
                     category = category,
                     note = note,
-                    durationMinutes = durationMinutes
+                    durationMinutes = durationMinutes,
+                    entryType = entryType,
+                    defaultCount = defaultCount,
+                    locationName = locationName?.takeIf { it.isNotBlank() }
                 )
             )
         }

@@ -245,6 +245,9 @@ fun PlannerUI(
     var showCategoryManageDialog by rememberSaveable { mutableStateOf(false) }
     var showCalendarSettingsDialog by rememberSaveable { mutableStateOf(false) }
     var showSettingsDialog by rememberSaveable { mutableStateOf(false) }
+    val settingsPrefs = remember { ctx.getSharedPreferences("planner_settings", android.content.Context.MODE_PRIVATE) }
+    var reminderEnabled by remember { mutableStateOf(settingsPrefs.getBoolean("inactivity_reminder_enabled", true)) }
+    var reminderHour by remember { mutableIntStateOf(settingsPrefs.getInt("inactivity_reminder_hour", 18)) }
 
     var selectedStatsEntry by remember { mutableStateOf<Entry?>(null) }
     var showStatsEditDialog by remember { mutableStateOf(false) }
@@ -256,6 +259,16 @@ fun PlannerUI(
             onToggleDarkMode = onToggleDarkMode,
             autoLocationEnabled = isGpsDefaultEnabled,
             onToggleAutoLocation = { enabled -> viewModel.setGpsDefaultEnabled(enabled) },
+            reminderEnabled = reminderEnabled,
+            onToggleReminder = { enabled ->
+                reminderEnabled = enabled
+                settingsPrefs.edit().putBoolean("inactivity_reminder_enabled", enabled).apply()
+            },
+            reminderHour = reminderHour,
+            onChangeReminderHour = { hour ->
+                reminderHour = hour
+                settingsPrefs.edit().putInt("inactivity_reminder_hour", hour).apply()
+            },
             onOpenCalendarSettings = { showCalendarSettingsDialog = true },
             onOpenCategoryManage = { showCategoryManageDialog = true },
             onExportJson = { exportLauncher.launch("planner_backup_${System.currentTimeMillis()}.json") },
@@ -425,7 +438,9 @@ fun PlannerUI(
                     restoredCategories = restoredCategories,
                     restoredPhotoUri = restoredPhotoUri,
                     templates = templates,
-                    onAddTemplate = { name, cat, note, mins -> viewModel.addTemplate(name, cat, note, mins) },
+                    onAddTemplate = { name, cat, note, mins, type, count, locName ->
+                        viewModel.addTemplate(name, cat, note, mins, type, count, locName)
+                    },
                     onDeleteTemplate = { viewModel.deleteTemplate(it) },
                     onUseTemplate = { viewModel.useTemplate(it) },
                     onStartTracking = { cats, displays, note, timerMinutes, photo -> viewModel.startTracking(cats, displays, note, timerMinutes, photo) },
@@ -467,6 +482,7 @@ fun PlannerUI(
                     onSelectEntry = { selectedStatsEntry = it },
                     onUpdateEntry = { viewModel.updateEntry(it) },
                     onDeleteEntry = { viewModel.deleteEntry(it) },
+                    onRestoreEntry = { viewModel.restoreEntry(it) },
                     onRequestEdit = { entry ->
                         selectedStatsEntry = entry
                         showStatsEditDialog = true
@@ -489,7 +505,11 @@ fun PlannerUI(
                     locationState = locationState,
                     onFetchLocation = { viewModel.fetchCurrentLocation() },
                     focusedEntryId = focusedMapEntryId,
-                    onConsumeFocusedEntry = { focusedMapEntryId = null }
+                    onConsumeFocusedEntry = { focusedMapEntryId = null },
+                    onStartRecordAtLocation = { lat, lng, name ->
+                        viewModel.setPresetLocation(lat, lng, name)
+                        selectedTab = 0
+                    }
                 )
                 3 -> GoalsScreen(
                     categories = categories,

@@ -108,7 +108,7 @@ fun MainScreen(
     restoredCategories: Set<String> = emptySet(),
     restoredPhotoUri: String? = null,
     templates: List<Template> = emptyList(),
-    onAddTemplate: (String, String, String, Int) -> Unit = { _, _, _, _ -> },
+    onAddTemplate: (String, String, String, Int, String, Int, String?) -> Unit = { _, _, _, _, _, _, _ -> },
     onDeleteTemplate: (Template) -> Unit = {},
     onUseTemplate: (Template) -> Unit = {},
     onStartTracking: (Set<String>, String, String, String, String?) -> Unit = { _, _, _, _, _ -> },
@@ -125,6 +125,8 @@ fun MainScreen(
     var showStartTimePicker by remember { mutableStateOf(false) }
     var showEndTimePicker by remember { mutableStateOf(false) }
     var showTemplateDialog by remember { mutableStateOf(false) }
+    var showSaveCurrentTemplateDialog by remember { mutableStateOf(false) }
+    var quickTemplateName by remember { mutableStateOf("") }
     var selectedCategory by remember(categories) { mutableStateOf(categories.firstOrNull()?.name ?: "") }
     var note by remember { mutableStateOf("") }
 
@@ -392,6 +394,46 @@ fun MainScreen(
         )
     }
 
+    if (showSaveCurrentTemplateDialog) {
+        AlertDialog(
+            onDismissRequest = { showSaveCurrentTemplateDialog = false },
+            title = { Text("현재 입력을 템플릿으로 저장") },
+            text = {
+                OutlinedTextField(
+                    value = quickTemplateName,
+                    onValueChange = { quickTemplateName = it },
+                    label = { Text("템플릿 이름") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val tName = quickTemplateName.trim()
+                    if (tName.isNotEmpty() && selectedCategory.isNotEmpty()) {
+                        val tType = when {
+                            inputMode && directInputSubMode == 3 -> "COUNT"
+                            inputMode && directInputSubMode == 2 -> "EVENT"
+                            else -> "DURATION"
+                        }
+                        val tMins = if (tType == "DURATION") {
+                            if (inputMode) calcMinutesFromTimestamps() else (timerMinutes.toIntOrNull() ?: 0)
+                        } else 0
+                        val tCount = if (tType == "COUNT") (countValue.toIntOrNull() ?: 1).coerceAtLeast(1) else 1
+                        val tLoc = if (skipLocationOnce) null else locationState?.locationName
+                        onAddTemplate(tName, selectedCategory, note.trim(), tMins, tType, tCount, tLoc)
+                        android.widget.Toast.makeText(context, "템플릿이 저장되었습니다", android.widget.Toast.LENGTH_SHORT).show()
+                        quickTemplateName = ""
+                        showSaveCurrentTemplateDialog = false
+                    }
+                }) { Text("저장") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSaveCurrentTemplateDialog = false }) { Text("취소") }
+            }
+        )
+    }
+
     if (showTemplateDialog) {
         TemplateDialog(
             templates = templates,
@@ -399,12 +441,28 @@ fun MainScreen(
             onSelect = { tmpl ->
                 selectedCategory = tmpl.category
                 note = tmpl.note
-                if (tmpl.durationMinutes > 0) {
-                    val h = tmpl.durationMinutes / 60
-                    val m = tmpl.durationMinutes % 60
-                    durationH = if (h > 0) h.toString() else ""
-                    durationM = if (m > 0) m.toString() else ""
-                    timerMinutes = tmpl.durationMinutes.toString()
+                when (tmpl.entryType) {
+                    "COUNT" -> {
+                        inputMode = true
+                        directInputSubMode = 3
+                        countValue = tmpl.defaultCount.coerceAtLeast(1).toString()
+                    }
+                    "EVENT" -> {
+                        inputMode = true
+                        directInputSubMode = 2
+                    }
+                    else -> {
+                        if (tmpl.durationMinutes > 0) {
+                            val h = tmpl.durationMinutes / 60
+                            val m = tmpl.durationMinutes % 60
+                            durationH = if (h > 0) h.toString() else ""
+                            durationM = if (m > 0) m.toString() else ""
+                            timerMinutes = tmpl.durationMinutes.toString()
+                        }
+                    }
+                }
+                if (!tmpl.locationName.isNullOrBlank()) {
+                    android.widget.Toast.makeText(context, "📍 ${tmpl.locationName} 템플릿 적용", android.widget.Toast.LENGTH_SHORT).show()
                 }
                 onUseTemplate(tmpl)
                 showTemplateDialog = false
@@ -532,10 +590,18 @@ fun MainScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text("활동 카테고리", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                        TextButton(onClick = { showTemplateDialog = true }) {
-                            Icon(Icons.Default.Bookmarks, contentDescription = null, modifier = Modifier.size(16.dp), tint = Accent)
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("템플릿", style = MaterialTheme.typography.bodySmall, color = Accent)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(onClick = {
+                                quickTemplateName = categoryDisplayStr
+                                showSaveCurrentTemplateDialog = true
+                            }) {
+                                Text("현재 저장", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            TextButton(onClick = { showTemplateDialog = true }) {
+                                Icon(Icons.Default.Bookmarks, contentDescription = null, modifier = Modifier.size(16.dp), tint = Accent)
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("템플릿", style = MaterialTheme.typography.bodySmall, color = Accent)
+                            }
                         }
                     }
                     CategorySelector(categories = categories, selected = selectedCategory, onSelect = { selectedCategory = it })

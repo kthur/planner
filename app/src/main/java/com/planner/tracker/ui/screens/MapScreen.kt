@@ -24,12 +24,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MyLocation
@@ -107,7 +109,8 @@ fun MapScreen(
     locationState: LocationResult?,
     onFetchLocation: () -> Unit,
     focusedEntryId: Long? = null,
-    onConsumeFocusedEntry: () -> Unit = {}
+    onConsumeFocusedEntry: () -> Unit = {},
+    onStartRecordAtLocation: ((Double, Double, String?) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -115,6 +118,7 @@ fun MapScreen(
 
     var periodFilter by remember { mutableStateOf(MapPeriodFilter.ALL) }
     var selectedCategoryFilter by remember { mutableStateOf<String?>(null) }
+    var selectedLocationFilter by remember { mutableStateOf<String?>(null) }
     var selectedEntryId by remember { mutableStateOf<Long?>(null) }
     var cameraTrigger by remember { mutableIntStateOf(0) }
 
@@ -131,7 +135,25 @@ fun MapScreen(
         true
     }
 
-    val filteredEntries = remember(gpsEntries, periodFilter, selectedCategoryFilter, selectedDate, currentYear, currentMonth) {
+    val locationSummaries = remember(gpsEntries, periodFilter, selectedCategoryFilter, selectedDate, currentYear, currentMonth) {
+        val timeRange = when (periodFilter) {
+            MapPeriodFilter.ALL -> null
+            MapPeriodFilter.DAY -> Repository.getDayRange(selectedDate)
+            MapPeriodFilter.WEEK -> Repository.getWeekRange(selectedDate)
+            MapPeriodFilter.MONTH -> Repository.getMonthRange(currentYear, currentMonth)
+        }
+        gpsEntries
+            .filter { entry ->
+                val inTimeRange = if (timeRange == null) true else entry.date in timeRange.first..timeRange.second
+                val inCategory = selectedCategoryFilter == null || entry.category == selectedCategoryFilter
+                inTimeRange && inCategory && entry.latitude != null && entry.longitude != null && !entry.locationName.isNullOrBlank()
+            }
+            .groupBy { it.locationName!! }
+            .map { (loc, list) -> Triple(loc, list.size, list.sumOf { it.minutes }) }
+            .sortedByDescending { it.second }
+    }
+
+    val filteredEntries = remember(gpsEntries, periodFilter, selectedCategoryFilter, selectedLocationFilter, selectedDate, currentYear, currentMonth) {
         val timeRange = when (periodFilter) {
             MapPeriodFilter.ALL -> null
             MapPeriodFilter.DAY -> Repository.getDayRange(selectedDate)
@@ -141,7 +163,8 @@ fun MapScreen(
         gpsEntries.filter { entry ->
             val inTimeRange = if (timeRange == null) true else entry.date in timeRange.first..timeRange.second
             val inCategory = selectedCategoryFilter == null || entry.category == selectedCategoryFilter
-            inTimeRange && inCategory && entry.latitude != null && entry.longitude != null
+            val inLocation = selectedLocationFilter == null || entry.locationName == selectedLocationFilter
+            inTimeRange && inCategory && inLocation && entry.latitude != null && entry.longitude != null
         }
     }
 
@@ -479,6 +502,29 @@ fun MapScreen(
                 }
             }
 
+            if (locationSummaries.isNotEmpty()) {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)
+                ) {
+                    item {
+                        FilterChip(
+                            selected = selectedLocationFilter == null,
+                            onClick = { selectedLocationFilter = null },
+                            label = { Text("전체 장소", fontSize = 11.sp) }
+                        )
+                    }
+                    items(locationSummaries) { (loc, cnt, mins) ->
+                        val summaryLabel = if (mins > 0) "📍 $loc (${cnt}건·${mins}분)" else "📍 $loc (${cnt}건)"
+                        FilterChip(
+                            selected = selectedLocationFilter == loc,
+                            onClick = { selectedLocationFilter = if (selectedLocationFilter == loc) null else loc },
+                            label = { Text(summaryLabel, fontSize = 11.sp) }
+                        )
+                    }
+                }
+            }
+
             if (filteredEntries.isEmpty()) {
                 Box(
                     modifier = Modifier.fillMaxSize(),
@@ -522,7 +568,10 @@ fun MapScreen(
                                     context.startActivity(intent)
                                 } catch (_: Exception) {
                                 }
-                            }
+                            },
+                            onStartRecord = if (onStartRecordAtLocation != null && entry.latitude != null && entry.longitude != null) {
+                                { onStartRecordAtLocation(entry.latitude, entry.longitude, entry.locationName) }
+                            } else null
                         )
                     }
                 }
@@ -537,7 +586,8 @@ private fun GpsEntryListItem(
     categoryInfo: CategoryEntity?,
     isSelected: Boolean,
     onClick: () -> Unit,
-    onOpenExternalMap: () -> Unit
+    onOpenExternalMap: () -> Unit,
+    onStartRecord: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val color = if (categoryInfo != null) categoryColorFromHex(categoryInfo.colorHex) else Accent
@@ -645,6 +695,19 @@ private fun GpsEntryListItem(
                 }
             }
 
+            if (onStartRecord != null) {
+                IconButton(
+                    onClick = onStartRecord,
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = "이 위치에서 기록 시작",
+                        tint = Accent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
             IconButton(
                 onClick = onOpenExternalMap,
                 modifier = Modifier.size(32.dp)

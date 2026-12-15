@@ -109,6 +109,7 @@ fun StatsScreen(
     onSelectEntry: (Entry?) -> Unit = {},
     onUpdateEntry: (Entry) -> Unit = {},
     onDeleteEntry: (Entry) -> Unit = {},
+    onRestoreEntry: (Entry) -> Unit = {},
     onRequestEdit: (Entry) -> Unit = {},
     onRequestDelete: (Entry) -> Unit = {},
     onOpenEntryOnMap: ((Entry) -> Unit)? = null
@@ -239,7 +240,17 @@ fun StatsScreen(
                         IconButton(onClick = { month++; if (month > 12) { month = 1; year++ }; onMonthChange(year, month) }) { Icon(Icons.Default.ChevronRight, "다음 달", tint = MaterialTheme.colorScheme.onBackground) }
                     }
                     Spacer(modifier = Modifier.height(16.dp))
-                    MonthCalendar(year = year, month = month, dailyCategoryMap = monthlyDailyCategoryMap, categoryMap = categoryMap, onDateClick = { millis -> selectedDay = millis; onDateSelected(millis) })
+                    MonthCalendar(
+                        year = year,
+                        month = month,
+                        dailyCategoryMap = monthlyDailyCategoryMap,
+                        categoryMap = categoryMap,
+                        onDateClick = { millis ->
+                            selectedDay = millis
+                            onDateSelected(millis)
+                            selectedTab = 0
+                        }
+                    )
                     Spacer(modifier = Modifier.height(16.dp))
                     if (monthlyDailyStats.isNotEmpty()) {
                         MonthlyCumulativeLineChart(
@@ -346,23 +357,34 @@ fun StatsScreen(
                             }
                         }
                         Spacer(modifier = Modifier.height(16.dp))
-                        OutlinedButton(
-                            onClick = {
-                                val dateStr = when (selectedTab) {
-                                    0 -> SimpleDateFormat("yyyy년 M월 d일", Locale.KOREAN).format(Date(selectedDay))
-                                    1 -> "주간 요약"
-                                    else -> "${year}년 ${month}월 요약"
-                                }
-                                val topCatName = stats.maxByOrNull { it.totalMinutes }?.let {
-                                    categoryMap[it.category]?.displayName ?: it.category
-                                }
-                                onShareStatsCard(dateStr, totalMinutes, currentStreak, topCatName)
-                            },
-                            modifier = Modifier.fillMaxWidth()
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("기록 카드 이미지 공유")
+                            OutlinedButton(
+                                onClick = {
+                                    val dateStr = when (selectedTab) {
+                                        0 -> SimpleDateFormat("yyyy년 M월 d일", Locale.KOREAN).format(Date(selectedDay))
+                                        1 -> "주간 요약"
+                                        else -> "${year}년 ${month}월 요약"
+                                    }
+                                    val topCatName = stats.maxByOrNull { it.totalMinutes }?.let {
+                                        categoryMap[it.category]?.displayName ?: it.category
+                                    }
+                                    onShareStatsCard(dateStr, totalMinutes, currentStreak, topCatName)
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("카드 공유")
+                            }
+                            OutlinedButton(
+                                onClick = onNavigateToGoals,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("목표 확인 →")
+                            }
                         }
                     }
                 }
@@ -436,10 +458,14 @@ fun StatsScreen(
                                             if (value == SwipeToDismissBoxValue.EndToStart) {
                                                 onDeleteEntry(entry)
                                                 scope.launch {
-                                                    snackbarHostState.showSnackbar(
+                                                    val result = snackbarHostState.showSnackbar(
                                                         message = "삭제되었습니다",
-                                                        actionLabel = "실행취소"
+                                                        actionLabel = "실행취소",
+                                                        duration = androidx.compose.material3.SnackbarDuration.Short
                                                     )
+                                                    if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) {
+                                                        onRestoreEntry(entry)
+                                                    }
                                                 }
                                                 true
                                             } else false
@@ -494,7 +520,18 @@ fun StatsScreen(
                             grouped.forEach { (date, catStats) ->
                                 val dayTotal = dailyTotals[date] ?: catStats.sumOf { it.totalMinutes + it.totalCount }
                                 val dayName = dayFormat.format(Date(date))
-                                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable {
+                                            selectedDay = date
+                                            onDateSelected(date)
+                                            selectedTab = 0
+                                        }
+                                        .padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
                                     Text(text = dayName, color = MaterialTheme.colorScheme.onBackground, modifier = Modifier.width(40.dp))
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Box(Modifier.weight(1f).height(24.dp).clip(RoundedCornerShape(4.dp)).background(Accent.copy(alpha = 0.12f))) {
