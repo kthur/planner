@@ -53,6 +53,8 @@ fun EntryCard(
     onDecrement: (() -> Unit)? = null,
     isSelected: Boolean = false,
     onToggleSelect: (() -> Unit)? = null,
+    onEdit: (() -> Unit)? = null,
+    onDelete: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val cat = categoryInfo[entry.category]
@@ -133,11 +135,56 @@ fun EntryCard(
                 if (entry.note.isNotBlank()) {
                     Text(text = entry.note, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium, fontSize = 12.sp, maxLines = 1)
                 }
-                if (!entry.locationName.isNullOrBlank()) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.LocationOn, contentDescription = null, tint = Color(0xFF4CAF50), modifier = Modifier.size(11.dp))
+                if (!entry.locationName.isNullOrBlank() || (entry.latitude != null && entry.longitude != null)) {
+                    val context = LocalContext.current
+                    val locLabel = entry.locationName?.takeIf { it.isNotBlank() }
+                        ?: String.format("%.4f, %.4f", entry.latitude, entry.longitude)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .clickable {
+                                val uriStr = if (entry.latitude != null && entry.longitude != null) {
+                                    "geo:${entry.latitude},${entry.longitude}?q=${entry.latitude},${entry.longitude}(${android.net.Uri.encode(locLabel)})"
+                                } else {
+                                    "geo:0,0?q=${android.net.Uri.encode(locLabel)}"
+                                }
+                                val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(uriStr))
+                                try {
+                                    context.startActivity(intent)
+                                } catch (_: Exception) {
+                                    android.widget.Toast.makeText(context, "지도 앱을 열 수 없습니다", android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                            .padding(vertical = 2.dp)
+                    ) {
+                        Icon(Icons.Default.LocationOn, contentDescription = "지도에서 보기", tint = Color(0xFF4CAF50), modifier = Modifier.size(12.dp))
                         Spacer(modifier = Modifier.width(2.dp))
-                        Text(text = entry.locationName, color = Color(0xFF4CAF50), style = MaterialTheme.typography.bodySmall, fontSize = 11.sp, maxLines = 1)
+                        Text(text = locLabel, color = Color(0xFF4CAF50), style = MaterialTheme.typography.bodySmall, fontSize = 11.sp, maxLines = 1)
+                    }
+                }
+                if (isSelected && (onEdit != null || onDelete != null)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (onEdit != null) {
+                            androidx.compose.material3.TextButton(
+                                onClick = onEdit,
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                            ) {
+                                Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(14.dp), tint = Accent)
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("수정", fontSize = 12.sp, color = Accent)
+                            }
+                        }
+                        if (onDelete != null) {
+                            androidx.compose.material3.TextButton(
+                                onClick = onDelete,
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                            ) {
+                                Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.error)
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("삭제", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                            }
+                        }
                     }
                 }
 

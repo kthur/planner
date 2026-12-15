@@ -359,7 +359,8 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
                     userId = user.uid,
                     userName = user.displayName ?: "",
                     date = System.currentTimeMillis(),
-                    createdAt = System.currentTimeMillis()
+                    createdAt = System.currentTimeMillis(),
+                    locationName = locationName
                 )
                 CloudService.shareEntry(sharedEntry, groupId)
             }

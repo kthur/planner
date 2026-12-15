@@ -47,6 +47,7 @@ object CloudService {
         val userName: String = "",
         val date: Long = 0,
         val createdAt: Long = 0,
+        val locationName: String? = null,
         val reactions: Map<String, String> = emptyMap()
     )
 

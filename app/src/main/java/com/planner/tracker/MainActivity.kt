@@ -63,6 +63,7 @@ import com.planner.tracker.ui.screens.ShareScreen
 import com.planner.tracker.ui.components.CategoryManageDialog
 import com.planner.tracker.ui.components.DatePickerDialogScreen
 import com.planner.tracker.ui.components.CalendarSettingsDialog
+import com.planner.tracker.ui.components.SettingsDialog
 import com.planner.tracker.ui.components.EntryEditDialog
 import com.planner.tracker.ui.components.EntryDeleteConfirmDialog
 import com.planner.tracker.ui.theme.Accent
@@ -221,10 +222,43 @@ fun PlannerUI(isDarkMode: Boolean, onToggleDarkMode: () -> Unit) {
     var showDatePicker by rememberSaveable { mutableStateOf(false) }
     var showCategoryManageDialog by rememberSaveable { mutableStateOf(false) }
     var showCalendarSettingsDialog by rememberSaveable { mutableStateOf(false) }
+    var showSettingsDialog by rememberSaveable { mutableStateOf(false) }
+    val settingsPrefs = remember { ctx.getSharedPreferences("planner_settings", android.content.Context.MODE_PRIVATE) }
+    var autoLocationEnabled by remember { mutableStateOf(settingsPrefs.getBoolean("auto_location", false)) }
 
     var selectedStatsEntry by remember { mutableStateOf<Entry?>(null) }
     var showStatsEditDialog by remember { mutableStateOf(false) }
     var showStatsDeleteConfirm by remember { mutableStateOf(false) }
+
+    LaunchedEffect(selectedTab, autoLocationEnabled) {
+        if (selectedTab == 0 && autoLocationEnabled && locationState == null) {
+            val hasPerm = androidx.core.content.ContextCompat.checkSelfPermission(
+                ctx,
+                android.Manifest.permission.ACCESS_FINE_LOCATION
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (hasPerm) {
+                viewModel.fetchCurrentLocation()
+            }
+        }
+    }
+
+    if (showSettingsDialog) {
+        SettingsDialog(
+            isDarkMode = isDarkMode,
+            onToggleDarkMode = onToggleDarkMode,
+            autoLocationEnabled = autoLocationEnabled,
+            onToggleAutoLocation = { enabled ->
+                autoLocationEnabled = enabled
+                settingsPrefs.edit().putBoolean("auto_location", enabled).apply()
+            },
+            onOpenCalendarSettings = { showCalendarSettingsDialog = true },
+            onOpenCategoryManage = { showCategoryManageDialog = true },
+            onExportJson = { exportLauncher.launch("planner_backup_${System.currentTimeMillis()}.json") },
+            onImportJson = { importLauncher.launch(arrayOf("application/json")) },
+            onExportCsv = { csvExportLauncher.launch("planner_export_${System.currentTimeMillis()}.csv") },
+            onDismiss = { showSettingsDialog = false }
+        )
+    }
 
     if (showCalendarSettingsDialog) {
         CalendarSettingsDialog(
@@ -326,9 +360,6 @@ fun PlannerUI(isDarkMode: Boolean, onToggleDarkMode: () -> Unit) {
                             IconButton(onClick = { showDatePicker = true }) {
                                 Icon(Icons.Default.CalendarMonth, contentDescription = "날짜 선택", tint = Accent)
                             }
-                            IconButton(onClick = { showCalendarSettingsDialog = true }) {
-                                Icon(Icons.Default.Settings, contentDescription = "캘린더 연동 설정", tint = Accent)
-                            }
                         }
                         1 -> {
                             if (selectedStatsEntry != null) {
@@ -341,10 +372,6 @@ fun PlannerUI(isDarkMode: Boolean, onToggleDarkMode: () -> Unit) {
                                 IconButton(onClick = { selectedStatsEntry = null }) {
                                     Icon(Icons.Default.Close, contentDescription = "선택 취소", tint = MaterialTheme.colorScheme.onBackground)
                                 }
-                            } else {
-                                TextButton(onClick = { importLauncher.launch(arrayOf("application/json")) }) { Text("복원", color = Accent) }
-                                IconButton(onClick = { exportLauncher.launch("planner_backup_${System.currentTimeMillis()}.json") }) { Icon(Icons.Default.Share, contentDescription = "JSON 내보내기", tint = Accent) }
-                                IconButton(onClick = { csvExportLauncher.launch("planner_export_${System.currentTimeMillis()}.csv") }) { Icon(Icons.Default.TableChart, contentDescription = "CSV 내보내기", tint = Accent) }
                             }
                         }
                         2 -> {
@@ -353,10 +380,10 @@ fun PlannerUI(isDarkMode: Boolean, onToggleDarkMode: () -> Unit) {
                             }
                         }
                     }
-                    IconButton(onClick = onToggleDarkMode) {
+                    IconButton(onClick = { showSettingsDialog = true }) {
                         Icon(
-                            imageVector = Icons.Default.DarkMode,
-                            contentDescription = if (isDarkMode) "라이트 모드" else "다크 모드",
+                            imageVector = Icons.Default.Settings,
+                            contentDescription = "설정 및 관리",
                             tint = MaterialTheme.colorScheme.primary
                         )
                     }
@@ -431,7 +458,15 @@ fun PlannerUI(isDarkMode: Boolean, onToggleDarkMode: () -> Unit) {
                     selectedEntry = selectedStatsEntry,
                     onSelectEntry = { selectedStatsEntry = it },
                     onUpdateEntry = { viewModel.updateEntry(it) },
-                    onDeleteEntry = { viewModel.deleteEntry(it) }
+                    onDeleteEntry = { viewModel.deleteEntry(it) },
+                    onRequestEdit = { entry ->
+                        selectedStatsEntry = entry
+                        showStatsEditDialog = true
+                    },
+                    onRequestDelete = { entry ->
+                        selectedStatsEntry = entry
+                        showStatsDeleteConfirm = true
+                    }
                 )
                 2 -> GoalsScreen(
                     categories = categories,

@@ -653,18 +653,24 @@ fun MainScreen(
                         Spacer(modifier = Modifier.height(12.dp))
                         Button(onClick = {
                             val cat = selectedCategory
-                            if (cat.isNotEmpty()) {
+                            if (cat.isEmpty()) {
+                                android.widget.Toast.makeText(context, "카테고리를 선택해주세요", android.widget.Toast.LENGTH_SHORT).show()
+                            } else {
                                 val lat = locationState?.latitude
                                 val lng = locationState?.longitude
                                 val locName = locationState?.locationName
                                 if (directInputSubMode == 2) {
                                     onAddEntry(cat, 0, note, eventTime, 0L, "EVENT", 0, selectedPhotoName, lat, lng, locName)
                                     note = ""; selectedPhotoName = null; onClearLocation()
+                                    android.widget.Toast.makeText(context, "기록이 저장되었습니다", android.widget.Toast.LENGTH_SHORT).show()
                                 } else if (directInputSubMode == 3) {
-                                    val cnt = countValue.toIntOrNull() ?: 1
+                                    val cnt = countValue.toIntOrNull() ?: 0
                                     if (cnt > 0) {
                                         onAddEntry(cat, 0, note, 0L, 0L, "COUNT", cnt, selectedPhotoName, lat, lng, locName)
                                         note = ""; countValue = "1"; selectedPhotoName = null; onClearLocation()
+                                        android.widget.Toast.makeText(context, "기록이 저장되었습니다", android.widget.Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        android.widget.Toast.makeText(context, "1회 이상 입력해주세요", android.widget.Toast.LENGTH_SHORT).show()
                                     }
                                 } else {
                                     val mins = calcMinutesFromTimestamps()
@@ -675,6 +681,9 @@ fun MainScreen(
                                             onAddEntry(cat, mins, note, startTime, endTime, "DURATION", 0, selectedPhotoName, lat, lng, locName)
                                         }
                                         durationH = ""; durationM = ""; note = ""; selectedPhotoName = null; onClearLocation()
+                                        android.widget.Toast.makeText(context, "기록이 저장되었습니다", android.widget.Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        android.widget.Toast.makeText(context, "1분 이상의 시간을 입력해주세요", android.widget.Toast.LENGTH_SHORT).show()
                                     }
                                 }
                             }
@@ -683,6 +692,21 @@ fun MainScreen(
                         }
                     } else {
                         // 실시간 측정 모드
+                        val isToday = remember(selectedDate) {
+                            val c1 = Calendar.getInstance().apply { timeInMillis = selectedDate }
+                            val c2 = Calendar.getInstance()
+                            c1.get(Calendar.YEAR) == c2.get(Calendar.YEAR) &&
+                                c1.get(Calendar.DAY_OF_YEAR) == c2.get(Calendar.DAY_OF_YEAR)
+                        }
+                        if (!isToday) {
+                            Text(
+                                text = "※ 실시간 측정은 오늘 날짜로 기록됩니다",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Accent,
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                                textAlign = TextAlign.Center
+                            )
+                        }
                         val h = elapsedSeconds / 3600; val m = (elapsedSeconds % 3600) / 60; val s = elapsedSeconds % 60
                         val timerProgress = if (timerMinutes.toIntOrNull() ?: 0 > 0) elapsedSeconds.toFloat() / ((timerMinutes.toIntOrNull() ?: 1) * 60) else 0f
                         Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {

@@ -108,13 +108,16 @@ fun StatsScreen(
     selectedEntry: Entry? = null,
     onSelectEntry: (Entry?) -> Unit = {},
     onUpdateEntry: (Entry) -> Unit = {},
-    onDeleteEntry: (Entry) -> Unit = {}
+    onDeleteEntry: (Entry) -> Unit = {},
+    onRequestEdit: (Entry) -> Unit = {},
+    onRequestDelete: (Entry) -> Unit = {}
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var year by remember(currentYear) { mutableIntStateOf(currentYear) }
     var month by remember(currentMonth) { mutableIntStateOf(currentMonth) }
     var selectedDay by remember(selectedDate) { mutableLongStateOf(selectedDate) }
     var searchQuery by remember { mutableStateOf("") }
+    var selectedLocationFilter by remember(selectedDate) { mutableStateOf<String?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val tabs = listOf("일간", "주간", "월간")
@@ -372,18 +375,48 @@ fun StatsScreen(
                             OutlinedTextField(
                                 value = searchQuery,
                                 onValueChange = { searchQuery = it },
-                                placeholder = { Text("검색...", color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                                placeholder = { Text("메모, 카테고리, 장소 검색...", color = MaterialTheme.colorScheme.onSurfaceVariant) },
                                 modifier = Modifier.fillMaxWidth(),
                                 singleLine = true,
                                 textStyle = MaterialTheme.typography.bodySmall
                             )
+                            val distinctLocations = remember(dailyEntries) {
+                                dailyEntries.mapNotNull { it.locationName?.takeIf { n -> n.isNotBlank() } }.distinct()
+                            }
+                            if (distinctLocations.isNotEmpty()) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                androidx.compose.foundation.lazy.LazyRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    item {
+                                        androidx.compose.material3.FilterChip(
+                                            selected = selectedLocationFilter == null,
+                                            onClick = { selectedLocationFilter = null },
+                                            label = { Text("전체 장소", style = MaterialTheme.typography.labelSmall) }
+                                        )
+                                    }
+                                    items(distinctLocations.size) { idx ->
+                                        val loc = distinctLocations[idx]
+                                        androidx.compose.material3.FilterChip(
+                                            selected = selectedLocationFilter == loc,
+                                            onClick = { selectedLocationFilter = if (selectedLocationFilter == loc) null else loc },
+                                            label = { Text("📍 $loc", style = MaterialTheme.typography.labelSmall) }
+                                        )
+                                    }
+                                }
+                            }
                             Spacer(modifier = Modifier.height(8.dp))
 
-                            val filteredEntries = remember(dailyEntries, searchQuery) {
-                                if (searchQuery.isBlank()) dailyEntries
-                                else dailyEntries.filter { e ->
-                                    val disp = categoryMap[e.category]?.displayName ?: e.category
-                                    e.note.contains(searchQuery, ignoreCase = true) || disp.contains(searchQuery, ignoreCase = true)
+                            val filteredEntries = remember(dailyEntries, searchQuery, selectedLocationFilter) {
+                                dailyEntries.filter { e ->
+                                    val matchesLoc = selectedLocationFilter == null || e.locationName == selectedLocationFilter
+                                    val matchesQuery = if (searchQuery.isBlank()) true else {
+                                        val disp = categoryMap[e.category]?.displayName ?: e.category
+                                        e.note.contains(searchQuery, ignoreCase = true) ||
+                                            disp.contains(searchQuery, ignoreCase = true) ||
+                                            (e.locationName?.contains(searchQuery, ignoreCase = true) == true)
+                                    }
+                                    matchesLoc && matchesQuery
                                 }
                             }
 
@@ -430,6 +463,8 @@ fun StatsScreen(
                                             onToggleSelect = {
                                                 if (isSelected) onSelectEntry(null) else onSelectEntry(entry)
                                             },
+                                            onEdit = { onRequestEdit(entry) },
+                                            onDelete = { onRequestDelete(entry) },
                                             onIncrement = if (entry.count > 0) {{ onUpdateEntry(entry.copy(count = entry.count + 1)) }} else null,
                                             onDecrement = if (entry.count > 0 && entry.count > 1) {{ onUpdateEntry(entry.copy(count = entry.count - 1)) }} else null,
                                             modifier = Modifier.clickable {
