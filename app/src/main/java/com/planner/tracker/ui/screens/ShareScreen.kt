@@ -709,6 +709,15 @@ fun FeedItemCard(
                 )
             }
 
+            if (!entry.locationName.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "📍 ${entry.locationName}",
+                    fontSize = 12.sp,
+                    color = Color(0xFF4CAF50)
+                )
+            }
+
             if (entry.note.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(10.dp))
                 Text(

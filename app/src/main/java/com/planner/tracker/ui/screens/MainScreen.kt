@@ -87,6 +87,9 @@ import androidx.compose.ui.unit.dp
 import com.planner.tracker.data.CategoryEntity
 import com.planner.tracker.data.Entry
 import com.planner.tracker.ui.components.CategorySelector
+import com.planner.tracker.ui.components.EntryCard
+import com.planner.tracker.ui.components.EntryDeleteConfirmDialog
+import com.planner.tracker.ui.components.EntryEditDialog
 import com.planner.tracker.ui.components.TimePickerDialogScreen
 import com.planner.tracker.ui.theme.Accent
 import com.planner.tracker.ui.theme.categoryColorFromHex
@@ -108,7 +111,7 @@ fun MainScreen(
     restoredCategories: Set<String> = emptySet(),
     restoredPhotoUri: String? = null,
     templates: List<Template> = emptyList(),
-    onAddTemplate: (String, String, String, Int) -> Unit = { _, _, _, _ -> },
+    onAddTemplate: (String, String, String, Int, String, Int, String?) -> Unit = { _, _, _, _, _, _, _ -> },
     onDeleteTemplate: (Template) -> Unit = {},
     onUseTemplate: (Template) -> Unit = {},
     onStartTracking: (Set<String>, String, String, String, String?) -> Unit = { _, _, _, _, _ -> },
@@ -120,11 +123,18 @@ fun MainScreen(
     locationState: LocationResult? = null,
     isFetchingLocation: Boolean = false,
     onFetchLocation: () -> Unit = {},
-    onClearLocation: () -> Unit = {}
+    onClearLocation: () -> Unit = {},
+    dailyEntries: List<Entry> = emptyList(),
+    onUpdateEntry: (Entry) -> Unit = {},
+    onDeleteEntry: (Entry) -> Unit = {}
 ) {
+    var editingEntry by remember { mutableStateOf<Entry?>(null) }
+    var deletingEntry by remember { mutableStateOf<Entry?>(null) }
     var showStartTimePicker by remember { mutableStateOf(false) }
     var showEndTimePicker by remember { mutableStateOf(false) }
     var showTemplateDialog by remember { mutableStateOf(false) }
+    var showSaveCurrentTemplateDialog by remember { mutableStateOf(false) }
+    var quickTemplateName by remember { mutableStateOf("") }
     var selectedCategory by remember(categories) { mutableStateOf(categories.firstOrNull()?.name ?: "") }
     var note by remember { mutableStateOf("") }
 
@@ -392,6 +402,72 @@ fun MainScreen(
         )
     }
 
+    editingEntry?.let { target ->
+        EntryEditDialog(
+            entry = target,
+            categories = categories,
+            onDismiss = { editingEntry = null },
+            onConfirm = { updated ->
+                onUpdateEntry(updated)
+                editingEntry = null
+                android.widget.Toast.makeText(context, "기록이 수정되었습니다", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+
+    deletingEntry?.let { target ->
+        EntryDeleteConfirmDialog(
+            entry = target,
+            categoryInfoMap = categoryInfoMap,
+            onDismiss = { deletingEntry = null },
+            onConfirm = {
+                onDeleteEntry(target)
+                deletingEntry = null
+                android.widget.Toast.makeText(context, "기록이 삭제되었습니다", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+
+    if (showSaveCurrentTemplateDialog) {
+        AlertDialog(
+            onDismissRequest = { showSaveCurrentTemplateDialog = false },
+            title = { Text("현재 입력을 템플릿으로 저장") },
+            text = {
+                OutlinedTextField(
+                    value = quickTemplateName,
+                    onValueChange = { quickTemplateName = it },
+                    label = { Text("템플릿 이름") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val tName = quickTemplateName.trim()
+                    if (tName.isNotEmpty() && selectedCategory.isNotEmpty()) {
+                        val tType = when {
+                            inputMode && directInputSubMode == 3 -> "COUNT"
+                            inputMode && directInputSubMode == 2 -> "EVENT"
+                            else -> "DURATION"
+                        }
+                        val tMins = if (tType == "DURATION") {
+                            if (inputMode) calcMinutesFromTimestamps() else (timerMinutes.toIntOrNull() ?: 0)
+                        } else 0
+                        val tCount = if (tType == "COUNT") (countValue.toIntOrNull() ?: 1).coerceAtLeast(1) else 1
+                        val tLoc = if (skipLocationOnce) null else locationState?.locationName
+                        onAddTemplate(tName, selectedCategory, note.trim(), tMins, tType, tCount, tLoc)
+                        android.widget.Toast.makeText(context, "템플릿이 저장되었습니다", android.widget.Toast.LENGTH_SHORT).show()
+                        quickTemplateName = ""
+                        showSaveCurrentTemplateDialog = false
+                    }
+                }) { Text("저장") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSaveCurrentTemplateDialog = false }) { Text("취소") }
+            }
+        )
+    }
+
     if (showTemplateDialog) {
         TemplateDialog(
             templates = templates,
@@ -399,12 +475,28 @@ fun MainScreen(
             onSelect = { tmpl ->
                 selectedCategory = tmpl.category
                 note = tmpl.note
-                if (tmpl.durationMinutes > 0) {
-                    val h = tmpl.durationMinutes / 60
-                    val m = tmpl.durationMinutes % 60
-                    durationH = if (h > 0) h.toString() else ""
-                    durationM = if (m > 0) m.toString() else ""
-                    timerMinutes = tmpl.durationMinutes.toString()
+                when (tmpl.entryType) {
+                    "COUNT" -> {
+                        inputMode = true
+                        directInputSubMode = 3
+                        countValue = tmpl.defaultCount.coerceAtLeast(1).toString()
+                    }
+                    "EVENT" -> {
+                        inputMode = true
+                        directInputSubMode = 2
+                    }
+                    else -> {
+                        if (tmpl.durationMinutes > 0) {
+                            val h = tmpl.durationMinutes / 60
+                            val m = tmpl.durationMinutes % 60
+                            durationH = if (h > 0) h.toString() else ""
+                            durationM = if (m > 0) m.toString() else ""
+                            timerMinutes = tmpl.durationMinutes.toString()
+                        }
+                    }
+                }
+                if (!tmpl.locationName.isNullOrBlank()) {
+                    android.widget.Toast.makeText(context, "📍 ${tmpl.locationName} 템플릿 적용", android.widget.Toast.LENGTH_SHORT).show()
                 }
                 onUseTemplate(tmpl)
                 showTemplateDialog = false
@@ -532,10 +624,18 @@ fun MainScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text("활동 카테고리", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                        TextButton(onClick = { showTemplateDialog = true }) {
-                            Icon(Icons.Default.Bookmarks, contentDescription = null, modifier = Modifier.size(16.dp), tint = Accent)
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("템플릿", style = MaterialTheme.typography.bodySmall, color = Accent)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(onClick = {
+                                quickTemplateName = categoryDisplayStr
+                                showSaveCurrentTemplateDialog = true
+                            }) {
+                                Text("현재 저장", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            TextButton(onClick = { showTemplateDialog = true }) {
+                                Icon(Icons.Default.Bookmarks, contentDescription = null, modifier = Modifier.size(16.dp), tint = Accent)
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("템플릿", style = MaterialTheme.typography.bodySmall, color = Accent)
+                            }
                         }
                     }
                     CategorySelector(categories = categories, selected = selectedCategory, onSelect = { selectedCategory = it })
@@ -689,7 +789,9 @@ fun MainScreen(
                         Spacer(modifier = Modifier.height(12.dp))
                         Button(onClick = {
                             val cat = selectedCategory
-                            if (cat.isNotEmpty()) {
+                            if (cat.isEmpty()) {
+                                android.widget.Toast.makeText(context, "카테고리를 선택해주세요", android.widget.Toast.LENGTH_SHORT).show()
+                            } else {
                                 val lat = if (skipLocationOnce) null else locationState?.latitude
                                 val lng = if (skipLocationOnce) null else locationState?.longitude
                                 val locName = if (skipLocationOnce) null else locationState?.locationName
@@ -701,11 +803,15 @@ fun MainScreen(
                                 if (directInputSubMode == 2) {
                                     onAddEntry(cat, 0, note, eventTime, 0L, "EVENT", 0, selectedPhotoName, lat, lng, locName, skipAuto)
                                     note = ""; selectedPhotoName = null; resetAfterSave()
+                                    android.widget.Toast.makeText(context, "기록이 저장되었습니다", android.widget.Toast.LENGTH_SHORT).show()
                                 } else if (directInputSubMode == 3) {
-                                    val cnt = countValue.toIntOrNull() ?: 1
+                                    val cnt = countValue.toIntOrNull() ?: 0
                                     if (cnt > 0) {
                                         onAddEntry(cat, 0, note, 0L, 0L, "COUNT", cnt, selectedPhotoName, lat, lng, locName, skipAuto)
                                         note = ""; countValue = "1"; selectedPhotoName = null; resetAfterSave()
+                                        android.widget.Toast.makeText(context, "기록이 저장되었습니다", android.widget.Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        android.widget.Toast.makeText(context, "1회 이상 입력해주세요", android.widget.Toast.LENGTH_SHORT).show()
                                     }
                                 } else {
                                     val mins = calcMinutesFromTimestamps()
@@ -716,6 +822,9 @@ fun MainScreen(
                                             onAddEntry(cat, mins, note, startTime, endTime, "DURATION", 0, selectedPhotoName, lat, lng, locName, skipAuto)
                                         }
                                         durationH = ""; durationM = ""; note = ""; selectedPhotoName = null; resetAfterSave()
+                                        android.widget.Toast.makeText(context, "기록이 저장되었습니다", android.widget.Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        android.widget.Toast.makeText(context, "1분 이상의 시간을 입력해주세요", android.widget.Toast.LENGTH_SHORT).show()
                                     }
                                 }
                             }
@@ -724,6 +833,21 @@ fun MainScreen(
                         }
                     } else {
                         // 실시간 측정 모드
+                        val isToday = remember(selectedDate) {
+                            val c1 = Calendar.getInstance().apply { timeInMillis = selectedDate }
+                            val c2 = Calendar.getInstance()
+                            c1.get(Calendar.YEAR) == c2.get(Calendar.YEAR) &&
+                                c1.get(Calendar.DAY_OF_YEAR) == c2.get(Calendar.DAY_OF_YEAR)
+                        }
+                        if (!isToday) {
+                            Text(
+                                text = "※ 실시간 측정은 오늘 날짜로 기록됩니다",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Accent,
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                                textAlign = TextAlign.Center
+                            )
+                        }
                         val h = elapsedSeconds / 3600; val m = (elapsedSeconds % 3600) / 60; val s = elapsedSeconds % 60
                         val timerProgress = if (timerMinutes.toIntOrNull() ?: 0 > 0) elapsedSeconds.toFloat() / ((timerMinutes.toIntOrNull() ?: 1) * 60) else 0f
                         Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
@@ -803,6 +927,46 @@ fun MainScreen(
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("시작")
                         }
+                    }
+                }
+            }
+        }
+
+        if (dailyEntries.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(16.dp))
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "기록 내역 (${dailyEntries.size}건)",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "항목을 눌러 수정",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    dailyEntries.forEach { entry ->
+                        EntryCard(
+                            entry = entry,
+                            categoryInfo = categoryInfoMap,
+                            isSelected = true,
+                            onEdit = { editingEntry = entry },
+                            onDelete = { deletingEntry = entry },
+                            onIncrement = if (entry.count > 0) {{ onUpdateEntry(entry.copy(count = entry.count + 1)) }} else null,
+                            onDecrement = if (entry.count > 0 && entry.count > 1) {{ onUpdateEntry(entry.copy(count = entry.count - 1)) }} else null,
+                            modifier = Modifier.clickable { editingEntry = entry }
+                        )
                     }
                 }
             }

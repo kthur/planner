@@ -26,7 +26,7 @@ fun TemplateDialog(
     templates: List<Template>,
     categories: List<CategoryEntity>,
     onSelect: (Template) -> Unit,
-    onAdd: (String, String, String, Int) -> Unit,
+    onAdd: (String, String, String, Int, String, Int, String?) -> Unit,
     onDelete: (Template) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -35,6 +35,9 @@ fun TemplateDialog(
     var newCategory by remember { mutableStateOf(categories.firstOrNull()?.name ?: "") }
     var newNote by remember { mutableStateOf("") }
     var newMinutes by remember { mutableStateOf("") }
+    var newEntryType by remember { mutableStateOf("DURATION") }
+    var newCount by remember { mutableStateOf("1") }
+    var newLocationName by remember { mutableStateOf("") }
 
     val categoryMap = remember(categories) { categories.associateBy { it.name } }
 
@@ -68,8 +71,15 @@ fun TemplateDialog(
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(tmpl.name, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                                            val valueDesc = when (tmpl.entryType) {
+                                                "COUNT" -> "${tmpl.defaultCount}회"
+                                                "EVENT" -> "이벤트"
+                                                else -> "${tmpl.durationMinutes}분"
+                                            }
+                                            val locPart = if (!tmpl.locationName.isNullOrBlank()) " · 📍${tmpl.locationName}" else ""
+                                            val notePart = if (tmpl.note.isNotEmpty()) " · ${tmpl.note}" else ""
                                             Text(
-                                                "$displayName · ${tmpl.durationMinutes}분" + (if (tmpl.note.isNotEmpty()) " · ${tmpl.note}" else ""),
+                                                "$displayName · $valueDesc$locPart$notePart",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = color
                                             )
@@ -109,11 +119,41 @@ fun TemplateDialog(
                         onSelect = { newCategory = it }
                     )
                     Spacer(modifier = Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("DURATION" to "시간", "COUNT" to "횟수", "EVENT" to "이벤트").forEach { (typeKey, label) ->
+                            FilterChip(
+                                selected = newEntryType == typeKey,
+                                onClick = { newEntryType = typeKey },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    if (newEntryType == "DURATION") {
+                        OutlinedTextField(
+                            value = newMinutes,
+                            onValueChange = { newMinutes = it },
+                            label = { Text("기본 시간 (분)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                    } else if (newEntryType == "COUNT") {
+                        OutlinedTextField(
+                            value = newCount,
+                            onValueChange = { newCount = it.filter { c -> c.isDigit() } },
+                            label = { Text("기본 횟수") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
                     OutlinedTextField(
-                        value = newMinutes,
-                        onValueChange = { newMinutes = it },
-                        label = { Text("기본 시간 (분)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        value = newLocationName,
+                        onValueChange = { newLocationName = it },
+                        label = { Text("기본 장소 (선택사항)") },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true
                     )
@@ -131,9 +171,17 @@ fun TemplateDialog(
                         Button(
                             onClick = {
                                 if (newName.isNotBlank() && newCategory.isNotBlank()) {
-                                    onAdd(newName.trim(), newCategory, newNote.trim(), newMinutes.toIntOrNull() ?: 0)
+                                    onAdd(
+                                        newName.trim(),
+                                        newCategory,
+                                        newNote.trim(),
+                                        if (newEntryType == "DURATION") (newMinutes.toIntOrNull() ?: 0) else 0,
+                                        newEntryType,
+                                        if (newEntryType == "COUNT") (newCount.toIntOrNull() ?: 1).coerceAtLeast(1) else 1,
+                                        newLocationName.trim().takeIf { it.isNotEmpty() }
+                                    )
                                     showAddForm = false
-                                    newName = ""; newNote = ""; newMinutes = ""
+                                    newName = ""; newNote = ""; newMinutes = ""; newCount = "1"; newLocationName = ""
                                 }
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = Accent),

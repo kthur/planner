@@ -117,15 +117,18 @@ abstract class AppDatabase : RoomDatabase() {
 
         val MIGRATION_12_13 = object : Migration(12, 13) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("ALTER TABLE entries ADD COLUMN syncId TEXT NOT NULL DEFAULT ''")
-                db.execSQL("ALTER TABLE entries ADD COLUMN legacyId INTEGER")
-                db.execSQL("UPDATE entries SET syncId = lower(hex(randomblob(16))), legacyId = id")
-                db.execSQL("CREATE TABLE pending_deletes (syncId TEXT NOT NULL, legacyId INTEGER, uid TEXT NOT NULL, groupId TEXT NOT NULL, PRIMARY KEY(syncId, uid, groupId))")
+                db.execSQL("ALTER TABLE templates ADD COLUMN entryType TEXT NOT NULL DEFAULT 'DURATION'")
+                db.execSQL("ALTER TABLE templates ADD COLUMN defaultCount INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE templates ADD COLUMN locationName TEXT")
             }
         }
 
         val MIGRATION_13_14 = object : Migration(13, 14) {
             override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE entries ADD COLUMN syncId TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE entries ADD COLUMN legacyId INTEGER")
+                db.execSQL("UPDATE entries SET syncId = lower(hex(randomblob(16))), legacyId = id")
+                db.execSQL("CREATE TABLE pending_deletes (syncId TEXT NOT NULL, legacyId INTEGER, uid TEXT NOT NULL, groupId TEXT NOT NULL, PRIMARY KEY(syncId, uid, groupId))")
                 db.execSQL("CREATE INDEX IF NOT EXISTS index_entries_date ON entries(date)")
             }
         }

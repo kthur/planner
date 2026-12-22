@@ -49,6 +49,7 @@ object CloudService {
         val userName: String = "",
         val date: Long = 0,
         val createdAt: Long = 0,
+        val locationName: String? = null,
         val reactions: Map<String, String> = emptyMap()
     )
 
@@ -207,6 +208,7 @@ object CloudService {
                 tx.set(current.reference, SharedEntry(
                     id = current.id, category = entry.category, minutes = entry.minutes,
                     note = entry.note, photoUrl = entry.photoUrl, userId = uid,
+                    locationName = entry.locationName.takeIf { entry.photoUrl != null },
                     userName = name, date = entry.date, createdAt = System.currentTimeMillis()
                 ))
             }

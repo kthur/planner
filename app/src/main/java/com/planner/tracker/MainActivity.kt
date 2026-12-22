@@ -65,6 +65,7 @@ import com.planner.tracker.ui.screens.ShareScreen
 import com.planner.tracker.ui.components.CategoryManageDialog
 import com.planner.tracker.ui.components.DatePickerDialogScreen
 import com.planner.tracker.ui.components.CalendarSettingsDialog
+import com.planner.tracker.ui.components.SettingsDialog
 import com.planner.tracker.ui.components.EntryEditDialog
 import com.planner.tracker.ui.components.EntryDeleteConfirmDialog
 import com.planner.tracker.ui.theme.Accent
@@ -229,10 +230,39 @@ fun PlannerUI(
     var showDatePicker by rememberSaveable { mutableStateOf(false) }
     var showCategoryManageDialog by rememberSaveable { mutableStateOf(false) }
     var showCalendarSettingsDialog by rememberSaveable { mutableStateOf(false) }
+    var showSettingsDialog by rememberSaveable { mutableStateOf(false) }
+    val settingsPrefs = remember { ctx.getSharedPreferences("planner_settings", android.content.Context.MODE_PRIVATE) }
+    var reminderEnabled by remember { mutableStateOf(settingsPrefs.getBoolean("inactivity_reminder_enabled", true)) }
+    var reminderHour by remember { mutableIntStateOf(settingsPrefs.getInt("inactivity_reminder_hour", 18)) }
 
     var selectedStatsEntry by remember { mutableStateOf<Entry?>(null) }
     var showStatsEditDialog by remember { mutableStateOf(false) }
     var showStatsDeleteConfirm by remember { mutableStateOf(false) }
+
+    if (showSettingsDialog) {
+        SettingsDialog(
+            isDarkMode = isDarkMode,
+            onToggleDarkMode = onToggleDarkMode,
+            autoLocationEnabled = isGpsDefaultEnabled,
+            onToggleAutoLocation = { enabled -> viewModel.setGpsDefaultEnabled(enabled) },
+            reminderEnabled = reminderEnabled,
+            onToggleReminder = { enabled ->
+                reminderEnabled = enabled
+                settingsPrefs.edit().putBoolean("inactivity_reminder_enabled", enabled).apply()
+            },
+            reminderHour = reminderHour,
+            onChangeReminderHour = { hour ->
+                reminderHour = hour
+                settingsPrefs.edit().putInt("inactivity_reminder_hour", hour).apply()
+            },
+            onOpenCalendarSettings = { showCalendarSettingsDialog = true },
+            onOpenCategoryManage = { showCategoryManageDialog = true },
+            onExportJson = { exportLauncher.launch("planner_backup_${System.currentTimeMillis()}.json") },
+            onImportJson = { importLauncher.launch(arrayOf("application/json")) },
+            onExportCsv = { csvExportLauncher.launch("planner_export_${System.currentTimeMillis()}.csv") },
+            onDismiss = { showSettingsDialog = false }
+        )
+    }
 
     if (showCalendarSettingsDialog) {
         CalendarSettingsDialog(
@@ -335,9 +365,6 @@ fun PlannerUI(
                             IconButton(onClick = { showDatePicker = true }) {
                                 Icon(Icons.Default.CalendarMonth, contentDescription = "날짜 선택", tint = Accent)
                             }
-                            IconButton(onClick = { showCalendarSettingsDialog = true }) {
-                                Icon(Icons.Default.Settings, contentDescription = "캘린더 연동 설정", tint = Accent)
-                            }
                         }
                         1 -> {
                             if (selectedStatsEntry != null) {
@@ -350,10 +377,6 @@ fun PlannerUI(
                                 IconButton(onClick = { selectedStatsEntry = null }) {
                                     Icon(Icons.Default.Close, contentDescription = "선택 취소", tint = MaterialTheme.colorScheme.onBackground)
                                 }
-                            } else {
-                                TextButton(onClick = { importLauncher.launch(arrayOf("application/json")) }) { Text("복원", color = Accent) }
-                                IconButton(onClick = { exportLauncher.launch("planner_backup_${System.currentTimeMillis()}.json") }) { Icon(Icons.Default.Share, contentDescription = "JSON 내보내기", tint = Accent) }
-                                IconButton(onClick = { csvExportLauncher.launch("planner_export_${System.currentTimeMillis()}.csv") }) { Icon(Icons.Default.TableChart, contentDescription = "CSV 내보내기", tint = Accent) }
                             }
                         }
                         3 -> {
@@ -362,10 +385,10 @@ fun PlannerUI(
                             }
                         }
                     }
-                    IconButton(onClick = onToggleDarkMode) {
+                    IconButton(onClick = { showSettingsDialog = true }) {
                         Icon(
-                            imageVector = Icons.Default.DarkMode,
-                            contentDescription = if (isDarkMode) "라이트 모드" else "다크 모드",
+                            imageVector = Icons.Default.Settings,
+                            contentDescription = "설정 및 관리",
                             tint = MaterialTheme.colorScheme.primary
                         )
                     }
@@ -401,7 +424,9 @@ fun PlannerUI(
                     restoredCategories = restoredCategories,
                     restoredPhotoUri = restoredPhotoUri,
                     templates = templates,
-                    onAddTemplate = { name, cat, note, mins -> viewModel.addTemplate(name, cat, note, mins) },
+                    onAddTemplate = { name, cat, note, mins, type, count, locName ->
+                        viewModel.addTemplate(name, cat, note, mins, type, count, locName)
+                    },
                     onDeleteTemplate = { viewModel.deleteTemplate(it) },
                     onUseTemplate = { viewModel.useTemplate(it) },
                     onStartTracking = { cats, displays, note, timerMinutes, photo -> viewModel.startTracking(cats, displays, note, timerMinutes, photo) },
@@ -415,7 +440,10 @@ fun PlannerUI(
                     locationState = locationState,
                     isFetchingLocation = isFetchingLocation,
                     onFetchLocation = { viewModel.fetchCurrentLocation() },
-                    onClearLocation = { viewModel.clearLocation() }
+                    onClearLocation = { viewModel.clearLocation() },
+                    dailyEntries = entries,
+                    onUpdateEntry = { viewModel.updateEntry(it) },
+                    onDeleteEntry = { viewModel.deleteEntry(it) }
                 )
                 1 -> StatsScreen(
                     categories = categories,
@@ -443,6 +471,15 @@ fun PlannerUI(
                     onSelectEntry = { selectedStatsEntry = it },
                     onUpdateEntry = { viewModel.updateEntry(it) },
                     onDeleteEntry = { viewModel.deleteEntry(it) },
+                    onRestoreEntry = { viewModel.restoreEntry(it) },
+                    onRequestEdit = { entry ->
+                        selectedStatsEntry = entry
+                        showStatsEditDialog = true
+                    },
+                    onRequestDelete = { entry ->
+                        selectedStatsEntry = entry
+                        showStatsDeleteConfirm = true
+                    },
                     onOpenEntryOnMap = { entry ->
                         focusedMapEntryId = entry.id
                         selectedTab = 2
@@ -457,7 +494,11 @@ fun PlannerUI(
                     locationState = locationState,
                     onFetchLocation = { viewModel.fetchCurrentLocation() },
                     focusedEntryId = focusedMapEntryId,
-                    onConsumeFocusedEntry = { focusedMapEntryId = null }
+                    onConsumeFocusedEntry = { focusedMapEntryId = null },
+                    onStartRecordAtLocation = { lat, lng, name ->
+                        viewModel.setPresetLocation(lat, lng, name)
+                        selectedTab = 0
+                    }
                 )
                 3 -> GoalsScreen(
                     categories = categories,

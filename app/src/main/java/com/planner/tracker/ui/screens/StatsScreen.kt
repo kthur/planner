@@ -109,6 +109,9 @@ fun StatsScreen(
     onSelectEntry: (Entry?) -> Unit = {},
     onUpdateEntry: (Entry) -> Unit = {},
     onDeleteEntry: (Entry) -> Unit = {},
+    onRestoreEntry: (Entry) -> Unit = {},
+    onRequestEdit: (Entry) -> Unit = {},
+    onRequestDelete: (Entry) -> Unit = {},
     onOpenEntryOnMap: ((Entry) -> Unit)? = null
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -116,6 +119,7 @@ fun StatsScreen(
     var month by remember(currentMonth) { mutableIntStateOf(currentMonth) }
     var selectedDay by remember(selectedDate) { mutableLongStateOf(selectedDate) }
     var searchQuery by remember { mutableStateOf("") }
+    var selectedLocationFilter by remember(selectedDate) { mutableStateOf<String?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val tabs = listOf("일간", "주간", "월간")
@@ -232,7 +236,17 @@ fun StatsScreen(
                         IconButton(onClick = { month++; if (month > 12) { month = 1; year++ }; onMonthChange(year, month) }) { Icon(Icons.Default.ChevronRight, "다음 달", tint = MaterialTheme.colorScheme.onBackground) }
                     }
                     Spacer(modifier = Modifier.height(16.dp))
-                    MonthCalendar(year = year, month = month, dailyCategoryMap = monthlyDailyCategoryMap, categoryMap = categoryMap, onDateClick = { millis -> selectedDay = millis; onDateSelected(millis) })
+                    MonthCalendar(
+                        year = year,
+                        month = month,
+                        dailyCategoryMap = monthlyDailyCategoryMap,
+                        categoryMap = categoryMap,
+                        onDateClick = { millis ->
+                            selectedDay = millis
+                            onDateSelected(millis)
+                            selectedTab = 0
+                        }
+                    )
                     Spacer(modifier = Modifier.height(16.dp))
                     if (monthlyDailyStats.isNotEmpty()) {
                         MonthlyCumulativeLineChart(
@@ -339,23 +353,34 @@ fun StatsScreen(
                             }
                         }
                         Spacer(modifier = Modifier.height(16.dp))
-                        OutlinedButton(
-                            onClick = {
-                                val dateStr = when (selectedTab) {
-                                    0 -> SimpleDateFormat("yyyy년 M월 d일", Locale.KOREAN).format(Date(selectedDay))
-                                    1 -> "주간 요약"
-                                    else -> "${year}년 ${month}월 요약"
-                                }
-                                val topCatName = stats.maxByOrNull { it.totalMinutes }?.let {
-                                    categoryMap[it.category]?.displayName ?: it.category
-                                }
-                                onShareStatsCard(dateStr, totalMinutes, currentStreak, topCatName)
-                            },
-                            modifier = Modifier.fillMaxWidth()
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("기록 카드 이미지 공유")
+                            OutlinedButton(
+                                onClick = {
+                                    val dateStr = when (selectedTab) {
+                                        0 -> SimpleDateFormat("yyyy년 M월 d일", Locale.KOREAN).format(Date(selectedDay))
+                                        1 -> "주간 요약"
+                                        else -> "${year}년 ${month}월 요약"
+                                    }
+                                    val topCatName = stats.maxByOrNull { it.totalMinutes }?.let {
+                                        categoryMap[it.category]?.displayName ?: it.category
+                                    }
+                                    onShareStatsCard(dateStr, totalMinutes, currentStreak, topCatName)
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("카드 공유")
+                            }
+                            OutlinedButton(
+                                onClick = onNavigateToGoals,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("목표 확인 →")
+                            }
                         }
                     }
                 }
@@ -369,18 +394,48 @@ fun StatsScreen(
                             OutlinedTextField(
                                 value = searchQuery,
                                 onValueChange = { searchQuery = it },
-                                placeholder = { Text("검색...", color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                                placeholder = { Text("메모, 카테고리, 장소 검색...", color = MaterialTheme.colorScheme.onSurfaceVariant) },
                                 modifier = Modifier.fillMaxWidth(),
                                 singleLine = true,
                                 textStyle = MaterialTheme.typography.bodySmall
                             )
+                            val distinctLocations = remember(dailyEntries) {
+                                dailyEntries.mapNotNull { it.locationName?.takeIf { n -> n.isNotBlank() } }.distinct()
+                            }
+                            if (distinctLocations.isNotEmpty()) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                androidx.compose.foundation.lazy.LazyRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    item {
+                                        androidx.compose.material3.FilterChip(
+                                            selected = selectedLocationFilter == null,
+                                            onClick = { selectedLocationFilter = null },
+                                            label = { Text("전체 장소", style = MaterialTheme.typography.labelSmall) }
+                                        )
+                                    }
+                                    items(distinctLocations.size) { idx ->
+                                        val loc = distinctLocations[idx]
+                                        androidx.compose.material3.FilterChip(
+                                            selected = selectedLocationFilter == loc,
+                                            onClick = { selectedLocationFilter = if (selectedLocationFilter == loc) null else loc },
+                                            label = { Text("📍 $loc", style = MaterialTheme.typography.labelSmall) }
+                                        )
+                                    }
+                                }
+                            }
                             Spacer(modifier = Modifier.height(8.dp))
 
-                            val filteredEntries = remember(dailyEntries, searchQuery) {
-                                if (searchQuery.isBlank()) dailyEntries
-                                else dailyEntries.filter { e ->
-                                    val disp = categoryMap[e.category]?.displayName ?: e.category
-                                    e.note.contains(searchQuery, ignoreCase = true) || disp.contains(searchQuery, ignoreCase = true)
+                            val filteredEntries = remember(dailyEntries, searchQuery, selectedLocationFilter) {
+                                dailyEntries.filter { e ->
+                                    val matchesLoc = selectedLocationFilter == null || e.locationName == selectedLocationFilter
+                                    val matchesQuery = if (searchQuery.isBlank()) true else {
+                                        val disp = categoryMap[e.category]?.displayName ?: e.category
+                                        e.note.contains(searchQuery, ignoreCase = true) ||
+                                            disp.contains(searchQuery, ignoreCase = true) ||
+                                            (e.locationName?.contains(searchQuery, ignoreCase = true) == true)
+                                    }
+                                    matchesLoc && matchesQuery
                                 }
                             }
 
@@ -399,10 +454,14 @@ fun StatsScreen(
                                             if (value == SwipeToDismissBoxValue.EndToStart) {
                                                 onDeleteEntry(entry)
                                                 scope.launch {
-                                                    snackbarHostState.showSnackbar(
+                                                    val result = snackbarHostState.showSnackbar(
                                                         message = "삭제되었습니다",
-                                                        actionLabel = "실행취소"
+                                                        actionLabel = "실행취소",
+                                                        duration = androidx.compose.material3.SnackbarDuration.Short
                                                     )
+                                                    if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) {
+                                                        onRestoreEntry(entry)
+                                                    }
                                                 }
                                                 true
                                             } else false
@@ -427,6 +486,8 @@ fun StatsScreen(
                                             onToggleSelect = {
                                                 if (isSelected) onSelectEntry(null) else onSelectEntry(entry)
                                             },
+                                            onEdit = { onRequestEdit(entry) },
+                                            onDelete = { onRequestDelete(entry) },
                                             onLocationClick = onOpenEntryOnMap,
                                             onIncrement = if (entry.count > 0) {{ onUpdateEntry(entry.copy(count = entry.count + 1)) }} else null,
                                             onDecrement = if (entry.count > 0 && entry.count > 1) {{ onUpdateEntry(entry.copy(count = entry.count - 1)) }} else null,
@@ -457,7 +518,18 @@ fun StatsScreen(
                             grouped.forEach { (date, catStats) ->
                                 val dayTotal = dailyTotals[date] ?: catStats.sumOf { it.totalMinutes + it.totalCount }
                                 val dayName = dayFormat.format(Date(date))
-                                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable {
+                                            selectedDay = date
+                                            onDateSelected(date)
+                                            selectedTab = 0
+                                        }
+                                        .padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
                                     Text(text = dayName, color = MaterialTheme.colorScheme.onBackground, modifier = Modifier.width(40.dp))
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Box(Modifier.weight(1f).height(24.dp).clip(RoundedCornerShape(4.dp)).background(Accent.copy(alpha = 0.12f))) {

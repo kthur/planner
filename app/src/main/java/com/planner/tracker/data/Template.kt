@@ -11,6 +11,9 @@ data class Template(
     val category: String,       // 카테고리 name key
     val note: String = "",
     val durationMinutes: Int = 0,
+    val entryType: String = "DURATION",
+    val defaultCount: Int = 1,
+    val locationName: String? = null,
     val usageCount: Int = 0,    // 사용 빈도로 정렬
     val createdAt: Long = System.currentTimeMillis()
 )
