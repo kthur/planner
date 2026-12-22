@@ -3,7 +3,7 @@ package com.planner.tracker.data
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 
-@Entity(tableName = "entries")
+@Entity(tableName = "entries", indices = [androidx.room.Index(value = ["date"])])
 data class Entry(
     @PrimaryKey(autoGenerate = true)
     val id: Long = 0,
@@ -21,7 +21,10 @@ data class Entry(
     val isSynced: Boolean = false,
     val latitude: Double? = null,
     val longitude: Double? = null,
-    val locationName: String? = null
+    val locationName: String? = null,
+    @androidx.room.ColumnInfo(defaultValue = "''")
+    val syncId: String = java.util.UUID.randomUUID().toString(),
+    val legacyId: Long? = null
 )
 
 data class DailyCategoryStat(
@@ -29,4 +32,12 @@ data class DailyCategoryStat(
     val category: String,
     val totalMinutes: Int,
     val totalCount: Int
+)
+
+@Entity(tableName = "pending_deletes", primaryKeys = ["syncId", "uid", "groupId"])
+data class PendingDelete(
+    val syncId: String,
+    val legacyId: Long?,
+    val uid: String,
+    val groupId: String
 )

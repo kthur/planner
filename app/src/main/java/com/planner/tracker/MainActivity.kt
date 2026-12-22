@@ -155,6 +155,7 @@ fun PlannerUI(
     onToggleDarkMode: () -> Unit,
     locationPermissionTrigger: Int = 0
 ) {
+    val exports: com.planner.tracker.viewmodel.ExportViewModel = viewModel()
     val viewModel: PlannerViewModel = viewModel()
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var focusedMapEntryId by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -199,13 +200,8 @@ fun PlannerUI(
         ActivityResultContracts.CreateDocument("application/json")
     ) { uri: Uri? ->
         if (uri != null) {
-            viewModel.exportDataAsJson { json ->
-                try {
-                    ctx.contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray()) }
-                    Toast.makeText(ctx, "JSON 내보내기 완료", Toast.LENGTH_SHORT).show()
-                } catch (e: Exception) {
-                    Toast.makeText(ctx, "내보내기 실패: ${e.message}", Toast.LENGTH_SHORT).show()
-                }
+            exports.exportDataAsJson(uri) { msg ->
+                Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -214,13 +210,8 @@ fun PlannerUI(
         ActivityResultContracts.CreateDocument("text/csv")
     ) { uri: Uri? ->
         if (uri != null) {
-            viewModel.exportDataAsCsv { csv ->
-                try {
-                    ctx.contentResolver.openOutputStream(uri)?.use { it.write(csv.toByteArray()) }
-                    Toast.makeText(ctx, "CSV 내보내기 완료", Toast.LENGTH_SHORT).show()
-                } catch (e: Exception) {
-                    Toast.makeText(ctx, "내보내기 실패: ${e.message}", Toast.LENGTH_SHORT).show()
-                }
+            exports.exportDataAsCsv(uri) { msg ->
+                Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -229,13 +220,8 @@ fun PlannerUI(
         ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         if (uri != null) {
-            try {
-                val json = ctx.contentResolver.openInputStream(uri)?.bufferedReader()?.readText() ?: ""
-                viewModel.importDataFromJson(json) { success, msg ->
-                    Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
-                }
-            } catch (e: Exception) {
-                Toast.makeText(ctx, "불러오기 실패: ${e.message}", Toast.LENGTH_SHORT).show()
+            exports.importDataFromJson(uri) { msg ->
+                Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -451,7 +437,7 @@ fun PlannerUI(
                     longestStreak = longestStreak,
                     hourlyStats = hourlyStats,
                     onShareStatsCard = { dateText, totalMins, streak, topCat ->
-                        viewModel.shareStatsCard(ctx, dateText, totalMins, streak, topCat)
+                        exports.shareStatsCard(ctx, dateText, totalMins, streak, topCat)
                     },
                     selectedEntry = selectedStatsEntry,
                     onSelectEntry = { selectedStatsEntry = it },

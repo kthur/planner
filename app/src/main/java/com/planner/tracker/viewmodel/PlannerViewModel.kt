@@ -1,6 +1,15 @@
 ﻿package com.planner.tracker.viewmodel
 
 import android.app.Application
+import android.widget.Toast
+import androidx.room.withTransaction
+import com.planner.tracker.data.PendingDelete
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.flow.catch
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
@@ -36,11 +45,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import org.json.JSONArray
-import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -162,14 +170,16 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
 
     val sharedFeed = userProfileState.flatMapLatest { profile ->
         if (profile?.groupId != null) {
-            CloudService.subscribeToFeed(profile.groupId)
+            CloudService.subscribeToFeed(profile.groupId).catch { emit(emptyList()) }
         } else {
             kotlinx.coroutines.flow.flowOf(emptyList())
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    private val db = AppDatabase.getInstance(application)
+    private val syncMutex = Mutex()
+
     init {
-        val db = AppDatabase.getInstance(application)
         repository = Repository(db.entryDao(), db.goalDao(), db.categoryDao())
         templateDao = db.templateDao()
 
@@ -285,7 +295,12 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
         viewModelScope.launch {
-            entriesForSelectedDate.collect { refreshStreak() }
+            repository.observeDates().distinctUntilChanged().mapLatest { dates ->
+                withContext(Dispatchers.Default) { Streaks.calculate(dates) }
+            }.collect { result ->
+                _currentStreak.value = result.current
+                _longestStreak.value = result.longest
+            }
         }
 
         // Load tracking state from SharedPreferences
@@ -382,46 +397,25 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
             val insertedId = repository.insertEntry(finalEntry)
             syncEntryToCloud(finalEntry.copy(id = insertedId))
 
-            // Firebase sharing if user belongs to a group and a photo is attached
-            val user = currentUserState.value
-            val profile = userProfileState.value
-            val groupId = profile?.groupId
-            if (groupId != null && user != null && photoUri != null) {
-                // Upload photo to Firebase Storage
-                val localUri = Uri.parse("file://${getApplication<Application>().filesDir}/photos/${photoUri}")
-                val uploadResult = CloudService.uploadPhoto(groupId, localUri)
-                val photoUrl = uploadResult.getOrNull()
-                // Prepare shared entry
-                val sharedEntry = CloudService.SharedEntry(
-                    id = java.util.UUID.randomUUID().toString(),
-                    category = category,
-                    minutes = minutes,
-                    note = note,
-                    photoUrl = photoUrl,
-                    userId = user.uid,
-                    userName = user.displayName ?: "",
-                    date = System.currentTimeMillis(),
-                    createdAt = System.currentTimeMillis()
-                )
-                CloudService.shareEntry(sharedEntry, groupId)
-            }
         }
     }
 
     fun deleteEntry(entry: Entry) {
         viewModelScope.launch {
+            val profile = userProfileState.value
+            db.withTransaction {
+                if (profile?.groupId != null && profile.uid == currentUserState.value?.uid) {
+                    db.entryDao().enqueue(PendingDelete(entry.syncId, entry.legacyId, profile.uid, profile.groupId))
+                }
+                repository.deleteEntry(entry)
+            }
+            syncUnsyncedEntries()
             if (entry.calendarEventId != null) {
                 CalendarSyncManager.deleteEvent(getApplication(), entry.calendarEventId)
             }
             if (!entry.photoUri.isNullOrEmpty()) {
                 val file = java.io.File(java.io.File(getApplication<Application>().filesDir, "photos"), entry.photoUri)
                 if (file.exists()) file.delete()
-            }
-            repository.deleteEntry(entry)
-
-            val profile = userProfileState.value
-            if (profile?.groupId != null) {
-                CloudService.deleteSyncedEntry(profile.groupId, entry.id)
             }
         }
     }
@@ -447,7 +441,11 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
                 newEventId = CalendarSyncManager.addEvent(getApplication(), entry, displayName)
             }
 
-            val updatedLocal = entry.copy(calendarEventId = newEventId, isSynced = false)
+            val updatedLocal = entry.copy(
+                calendarEventId = newEventId, isSynced = false,
+                syncId = oldEntry?.syncId ?: entry.syncId, legacyId = oldEntry?.legacyId,
+                photoUrl = oldEntry?.takeIf { it.photoUri == entry.photoUri }?.photoUrl
+            )
             repository.updateEntry(updatedLocal)
             syncEntryToCloud(updatedLocal)
         }
@@ -763,50 +761,6 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
         _alarmTriggered.value = false
     }
 
-    fun refreshStreak() {
-        viewModelScope.launch {
-            val dates = repository.getAllDistinctDates()
-            val days = dates.map { ts ->
-                val cal = Calendar.getInstance().apply { timeInMillis = ts }
-                Triple(cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH))
-            }.distinct().sortedWith(compareByDescending<Triple<Int,Int,Int>> { it.first }
-                .thenByDescending { it.second }
-                .thenByDescending { it.third })
-
-            // 현재 스트릭: 오늘부터 역방향 연속 계산
-            var streak = 0
-            val checkCal = Calendar.getInstance()
-            for ((y, m, d) in days) {
-                if (checkCal.get(Calendar.YEAR) == y &&
-                    checkCal.get(Calendar.MONTH) == m &&
-                    checkCal.get(Calendar.DAY_OF_MONTH) == d) {
-                    streak++
-                    checkCal.add(Calendar.DAY_OF_MONTH, -1)
-                } else break
-            }
-            _currentStreak.value = streak
-
-            // 최장 스트릭 계산
-            if (days.isEmpty()) { _longestStreak.value = 0; return@launch }
-            var longest = 1
-            var current = 1
-            for (i in 1 until days.size) {
-                val (py, pm, pd) = days[i - 1]
-                val (cy, cm, cd) = days[i]
-                val prev = Calendar.getInstance().apply { set(py, pm, pd) }
-                prev.add(Calendar.DAY_OF_MONTH, -1)
-                if (prev.get(Calendar.YEAR) == cy && prev.get(Calendar.MONTH) == cm &&
-                    prev.get(Calendar.DAY_OF_MONTH) == cd) {
-                    current++
-                } else {
-                    longest = maxOf(longest, current)
-                    current = 1
-                }
-            }
-            _longestStreak.value = maxOf(longest, current)
-        }
-    }
-
     fun addTemplate(name: String, category: String, note: String, durationMinutes: Int) {
         viewModelScope.launch {
             templateDao.insert(
@@ -829,119 +783,6 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
     fun useTemplate(template: Template) {
         viewModelScope.launch {
             templateDao.incrementUsage(template.id)
-        }
-    }
-
-    fun shareStatsCard(context: Context, dateText: String, totalMinutes: Int, streak: Int, topCategory: String?) {
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            try {
-                val width = 800
-                val height = 1000
-                val bitmap = android.graphics.Bitmap.createBitmap(width, height, android.graphics.Bitmap.Config.ARGB_8888)
-                val canvas = android.graphics.Canvas(bitmap)
-
-                // 배경 채우기
-                val bgPaint = android.graphics.Paint().apply {
-                    color = android.graphics.Color.parseColor("#181825")
-                    style = android.graphics.Paint.Style.FILL
-                }
-                canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
-
-                // 카드 영역
-                val cardPaint = android.graphics.Paint().apply {
-                    color = android.graphics.Color.parseColor("#252538")
-                    style = android.graphics.Paint.Style.FILL
-                    isAntiAlias = true
-                }
-                val rectF = android.graphics.RectF(50f, 60f, (width - 50).toFloat(), (height - 60).toFloat())
-                canvas.drawRoundRect(rectF, 40f, 40f, cardPaint)
-
-                val textPaint = android.graphics.Paint().apply {
-                    isAntiAlias = true
-                    color = android.graphics.Color.WHITE
-                    textAlign = android.graphics.Paint.Align.CENTER
-                }
-
-                // 앱 타이틀
-                textPaint.textSize = 32f
-                textPaint.color = android.graphics.Color.parseColor("#A6ADC8")
-                canvas.drawText("PLANNER · 집중 기록", width / 2f, 150f, textPaint)
-
-                // 날짜
-                textPaint.textSize = 42f
-                textPaint.isFakeBoldText = true
-                textPaint.color = android.graphics.Color.WHITE
-                canvas.drawText(dateText, width / 2f, 230f, textPaint)
-
-                // 구분선
-                val linePaint = android.graphics.Paint().apply {
-                    color = android.graphics.Color.parseColor("#45475A")
-                    strokeWidth = 3f
-                }
-                canvas.drawLine(120f, 280f, (width - 120).toFloat(), 280f, linePaint)
-
-                // 총 시간
-                val hours = totalMinutes / 60
-                val mins = totalMinutes % 60
-                val timeStr = if (hours > 0) "${hours}시간 ${mins}분" else "${mins}분"
-
-                textPaint.textSize = 34f
-                textPaint.isFakeBoldText = false
-                textPaint.color = android.graphics.Color.parseColor("#BAC2DE")
-                canvas.drawText("총 집중 시간", width / 2f, 380f, textPaint)
-
-                textPaint.textSize = 68f
-                textPaint.isFakeBoldText = true
-                textPaint.color = android.graphics.Color.parseColor("#89B4FA")
-                canvas.drawText(timeStr, width / 2f, 470f, textPaint)
-
-                // 스트릭
-                if (streak > 0) {
-                    textPaint.textSize = 38f
-                    textPaint.isFakeBoldText = true
-                    textPaint.color = android.graphics.Color.parseColor("#FAB387")
-                    canvas.drawText("🔥 $streak 일 연속 기록 중!", width / 2f, 570f, textPaint)
-                }
-
-                // 주 활동 카테고리
-                if (!topCategory.isNullOrBlank()) {
-                    textPaint.textSize = 34f
-                    textPaint.isFakeBoldText = false
-                    textPaint.color = android.graphics.Color.parseColor("#CDD6F4")
-                    canvas.drawText("가장 많은 활동: $topCategory", width / 2f, 660f, textPaint)
-                }
-
-                // 하단 워터마크
-                textPaint.textSize = 28f
-                textPaint.color = android.graphics.Color.parseColor("#585B70")
-                textPaint.isFakeBoldText = false
-                canvas.drawText("Planner 앱에서 기록됨", width / 2f, 850f, textPaint)
-
-                // 파일 저장
-                val shareDir = java.io.File(context.cacheDir, "share")
-                if (!shareDir.exists()) shareDir.mkdirs()
-                val imageFile = java.io.File(shareDir, "planner_share_${System.currentTimeMillis()}.png")
-                java.io.FileOutputStream(imageFile).use { out ->
-                    bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
-                }
-
-                val authority = "${context.packageName}.fileprovider"
-                val contentUri = androidx.core.content.FileProvider.getUriForFile(context, authority, imageFile)
-
-                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                    type = "image/png"
-                    putExtra(Intent.EXTRA_STREAM, contentUri)
-                    putExtra(Intent.EXTRA_TEXT, "오늘 $timeStr 동안 집중했어요! 🎯 #Planner #시간기록")
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                val chooser = Intent.createChooser(shareIntent, "통계 카드 공유하기").apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(chooser)
-            } catch (e: Exception) {
-                e.printStackTrace()
-            }
         }
     }
 
@@ -979,123 +820,6 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
 
             notifManager.notify(1001, notification)
             prefs.edit().putString(KEY_LAST_NOTIFIED_KEY, todayKey).apply()
-        }
-    }
-
-    fun exportDataAsCsv(onResult: (String) -> Unit) {
-        viewModelScope.launch {
-            val entries = repository.getEntriesBetweenOnce(0L, Long.MAX_VALUE)
-            val sb = StringBuilder()
-            sb.appendLine("date,category,minutes,count,entryType,note,startTime,endTime,latitude,longitude,locationName")
-            entries.forEach { e ->
-                val dateStr = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(e.date))
-                val locName = e.locationName?.replace("\"", "\"\"") ?: ""
-                sb.appendLine("${dateStr},${e.category},${e.minutes},${e.count},${e.entryType},\"${e.note.replace("\"", "\"\"")}\",${e.startTime},${e.endTime},${e.latitude ?: ""},${e.longitude ?: ""},\"${locName}\"")
-            }
-            onResult(sb.toString())
-        }
-    }
-
-    fun exportDataAsJson(onResult: (String) -> Unit) {
-        viewModelScope.launch {
-            try {
-                val entries = repository.getEntriesBetweenOnce(0L, Long.MAX_VALUE)
-                val allGoals = repository.getAllGoals().firstOrNull() ?: emptyList()
-
-                // JSONObject/JSONArray 사용 → 특수문자 escaping 버그 방지
-                val entriesArray = JSONArray()
-                entries.forEach { e ->
-                    val obj = JSONObject().apply {
-                        put("id", e.id)
-                        put("date", e.date)
-                        put("category", e.category)
-                        put("minutes", e.minutes)
-                        put("note", e.note)
-                        put("startTime", e.startTime)
-                        put("endTime", e.endTime)
-                        put("entryType", e.entryType)
-                        put("count", e.count)
-                        if (e.photoUri != null) put("photoUri", e.photoUri) else put("photoUri", JSONObject.NULL)
-                        if (e.latitude != null) put("latitude", e.latitude) else put("latitude", JSONObject.NULL)
-                        if (e.longitude != null) put("longitude", e.longitude) else put("longitude", JSONObject.NULL)
-                        if (e.locationName != null) put("locationName", e.locationName) else put("locationName", JSONObject.NULL)
-                    }
-                    entriesArray.put(obj)
-                }
-
-                val goalsArray = JSONArray()
-                allGoals.forEach { g ->
-                    val obj = JSONObject().apply {
-                        put("id", g.id)
-                        put("yearMonth", g.yearMonth)
-                        put("category", g.category)
-                        put("description", g.description)
-                        put("targetMinutes", g.targetMinutes)
-                        put("targetCount", g.targetCount)
-                        put("periodType", g.periodType)
-                        put("deadline", g.deadline)
-                        put("isCompleted", g.isCompleted)
-                    }
-                    goalsArray.put(obj)
-                }
-
-                val root = JSONObject().apply {
-                    put("entries", entriesArray)
-                    put("goals", goalsArray)
-                }
-                onResult(root.toString(2))
-            } catch (e: Exception) {
-                onResult("{\"error\":\"내보내기 실패: ${e.message}\"}")
-            }
-        }
-    }
-
-    fun importDataFromJson(json: String, onResult: (Boolean, String) -> Unit) {
-        viewModelScope.launch {
-            try {
-                val root = JSONObject(json)
-                val entriesArray = root.getJSONArray("entries")
-                for (i in 0 until entriesArray.length()) {
-                    val obj = entriesArray.getJSONObject(i)
-                    val entry = Entry(
-                        id = obj.getLong("id"),
-                        date = obj.getLong("date"),
-                        category = obj.getString("category"),
-                        minutes = obj.getInt("minutes"),
-                        note = obj.optString("note", ""),
-                        startTime = obj.optLong("startTime", 0L),
-                        endTime = obj.optLong("endTime", 0L),
-                        entryType = obj.optString("entryType", "DURATION"),
-                        count = obj.optInt("count", 0),
-                        photoUri = if (obj.isNull("photoUri")) null else obj.optString("photoUri").takeIf { it.isNotEmpty() },
-                        latitude = if (obj.isNull("latitude") || !obj.has("latitude")) null else obj.optDouble("latitude").takeIf { !it.isNaN() },
-                        longitude = if (obj.isNull("longitude") || !obj.has("longitude")) null else obj.optDouble("longitude").takeIf { !it.isNaN() },
-                        locationName = if (obj.isNull("locationName") || !obj.has("locationName")) null else obj.optString("locationName").takeIf { it.isNotEmpty() }
-                    )
-                    repository.insertEntry(entry)
-                }
-                val goalsArray = root.optJSONArray("goals")
-                if (goalsArray != null) {
-                    for (i in 0 until goalsArray.length()) {
-                        val obj = goalsArray.getJSONObject(i)
-                        val goal = Goal(
-                            id = obj.getLong("id"),
-                            yearMonth = obj.getString("yearMonth"),
-                            category = obj.getString("category"),
-                            description = obj.optString("description", ""),
-                            targetMinutes = obj.optInt("targetMinutes", 0),
-                            targetCount = obj.optInt("targetCount", 0),
-                            periodType = obj.optString("periodType", "MONTHLY"),
-                            deadline = obj.optLong("deadline", 0L),
-                            isCompleted = obj.optBoolean("isCompleted", false)
-                        )
-                        repository.upsertGoal(goal)
-                    }
-                }
-                onResult(true, "성공적으로 복원되었습니다 (entries: ${entriesArray.length()})")
-            } catch (e: Exception) {
-                onResult(false, "복원 실패: ${e.message}")
-            }
         }
     }
 
@@ -1173,57 +897,63 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun syncEntryToCloud(entry: Entry) {
+    private fun syncEntryToCloud(entry: Entry) = scheduleSync(entry.id)
+
+    fun syncUnsyncedEntries() = scheduleSync(null)
+
+    private fun scheduleSync(id: Long?) {
         val user = currentUserState.value ?: return
         val profile = userProfileState.value ?: return
-        val groupId = profile.groupId ?: return
-
+        val group = profile.groupId ?: return
+        if (profile.uid != user.uid) return
         viewModelScope.launch {
-            try {
-                var finalEntry = entry
-                // 1. If photoUri is local and photoUrl is null, upload it first
-                if (!entry.photoUri.isNullOrEmpty() && entry.photoUrl.isNullOrEmpty()) {
-                    val file = java.io.File(java.io.File(getApplication<Application>().filesDir, "photos"), entry.photoUri)
-                    if (file.exists()) {
-                        val localUri = Uri.fromFile(file)
-                        val uploadResult = CloudService.uploadPhoto(groupId, localUri)
-                        if (uploadResult.isSuccess) {
-                            val downloadUrl = uploadResult.getOrThrow()
-                            finalEntry = entry.copy(photoUrl = downloadUrl)
-                            repository.updateEntry(finalEntry)
-                        }
+            syncMutex.withLock {
+                suspend fun attempt(block: suspend () -> Unit): Boolean {
+                    return try {
+                        block()
+                        true
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        android.util.Log.w("Planner", "Sync pending", e)
+                        false
                     }
                 }
-
-                // 2. Sync entry metadata to Firestore
-                val syncResult = CloudService.syncEntry(
-                    groupId = groupId,
-                    entry = finalEntry,
-                    userId = user.uid,
-                    userName = profile.displayName.ifEmpty { user.email ?: "멤버" }
-                )
-
-                if (syncResult.isSuccess) {
-                    repository.updateEntry(finalEntry.copy(isSynced = true))
+                fun active() = CloudService.auth.currentUser?.uid == user.uid &&
+                    userProfileState.value?.groupId == group
+                var failed = false
+                val dao = db.entryDao()
+                for (item in dao.pending(user.uid, group)) {
+                    if (!active()) return@withLock
+                    val stub = Entry(date = 0, category = "", syncId = item.syncId, legacyId = item.legacyId)
+                    if (!attempt {
+                        CloudService.writeEntry(group, user.uid, "", stub, delete = true)
+                        dao.complete(item)
+                    }) failed = true
                 }
-            } catch (e: Exception) {
-                e.printStackTrace()
-            }
-        }
-    }
-
-    fun syncUnsyncedEntries() {
-        val profile = userProfileState.value ?: return
-        if (profile.groupId.isNullOrEmpty()) return
-
-        viewModelScope.launch {
-            try {
-                val unsynced = repository.getUnsyncedEntries()
-                unsynced.forEach { entry ->
-                    syncEntryToCloud(entry)
+                val ids = if (id == null) repository.getUnsyncedEntries().map { it.id } else listOf(id)
+                for (key in ids) {
+                    if (!active()) return@withLock
+                    val entry = dao.getEntryById(key) ?: continue
+                    if (entry.isSynced) continue
+                    if (!attempt {
+                        val fileName = entry.photoUri
+                        val ready = if (!fileName.isNullOrEmpty() && entry.photoUrl.isNullOrBlank()) {
+                            val file = java.io.File(getApplication<Application>().filesDir, "photos/$fileName")
+                            check(file.isFile) { "사진 파일이 없습니다." }
+                            val url = CloudService.uploadPhoto(group, Uri.fromFile(file), entry.syncId)
+                            entry.copy(photoUrl = url)
+                        } else entry
+                        if (!active() || dao.getEntryById(key) != entry) return@attempt
+                        CloudService.writeEntry(group, user.uid, profile.displayName.ifBlank { "멤버" }, ready)
+                        db.withTransaction {
+                            if (dao.getEntryById(key) == entry) dao.update(ready.copy(isSynced = true))
+                        }
+                    }) failed = true
                 }
-            } catch (e: Exception) {
-                e.printStackTrace()
+                if (failed) Toast.makeText(getApplication<Application>(),
+                    "일부 기록 동기화 실패. 사진과 네트워크를 확인하세요. 다시 연결하면 재시도합니다.",
+                    Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -1239,7 +969,9 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
                 entryId = entryId,
                 userId = user.uid,
                 emoji = emoji
-            )
+            ).onFailure {
+                Toast.makeText(getApplication<Application>(), "반응 등록 실패", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 }

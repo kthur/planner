@@ -7,7 +7,7 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-@Database(entities = [Entry::class, Goal::class, CategoryEntity::class, Template::class], version = 12, exportSchema = false)
+@Database(entities = [Entry::class, Goal::class, CategoryEntity::class, Template::class, PendingDelete::class], version = 14, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun entryDao(): EntryDao
     abstract fun goalDao(): GoalDao
@@ -115,6 +115,21 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE entries ADD COLUMN syncId TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE entries ADD COLUMN legacyId INTEGER")
+                db.execSQL("UPDATE entries SET syncId = lower(hex(randomblob(16))), legacyId = id")
+                db.execSQL("CREATE TABLE pending_deletes (syncId TEXT NOT NULL, legacyId INTEGER, uid TEXT NOT NULL, groupId TEXT NOT NULL, PRIMARY KEY(syncId, uid, groupId))")
+            }
+        }
+
+        val MIGRATION_13_14 = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_entries_date ON entries(date)")
+            }
+        }
+
         val DB_CALLBACK = object : RoomDatabase.Callback() {
             override fun onCreate(db: SupportSQLiteDatabase) {
                 super.onCreate(db)
@@ -135,7 +150,7 @@ abstract class AppDatabase : RoomDatabase() {
                     "planner_db"
                 )
                 .addCallback(DB_CALLBACK)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14)
                 .build()
                 .also { INSTANCE = it }
             }

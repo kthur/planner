@@ -10,6 +10,24 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface EntryDao {
     @Insert
+    suspend fun restore(entries: List<Entry>)
+
+    @Insert(onConflict = androidx.room.OnConflictStrategy.IGNORE)
+    suspend fun enqueue(item: PendingDelete)
+
+    @Delete
+    suspend fun complete(item: PendingDelete)
+
+    @Query("SELECT * FROM pending_deletes WHERE uid = :uid AND groupId = :groupId")
+    suspend fun pending(uid: String, groupId: String): List<PendingDelete>
+
+    @Query("SELECT * FROM entries")
+    suspend fun allForBackup(): List<Entry>
+
+    @Query("SELECT COUNT(*) FROM entries WHERE syncId IN (:keys)")
+    suspend fun existing(keys: List<String>): Int
+
+    @Insert
     suspend fun insert(entry: Entry): Long
 
     @Update
@@ -58,7 +76,7 @@ interface EntryDao {
     suspend fun getUnsyncedEntries(): List<Entry>
 
     @Query("SELECT DISTINCT date FROM entries ORDER BY date DESC")
-    suspend fun getAllDistinctDates(): List<Long>
+    fun observeDates(): Flow<List<Long>>
 
     @Query("SELECT * FROM entries WHERE latitude IS NOT NULL AND longitude IS NOT NULL ORDER BY CASE WHEN startTime > 0 THEN startTime ELSE date END DESC, id DESC")
     fun getGpsEntries(): Flow<List<Entry>>

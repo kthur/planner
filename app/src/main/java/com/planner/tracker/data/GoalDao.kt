@@ -8,6 +8,12 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface GoalDao {
+    @Query("SELECT * FROM goals")
+    suspend fun allForBackup(): List<Goal>
+
+    @Insert
+    suspend fun restore(goals: List<Goal>)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(goal: Goal)
 

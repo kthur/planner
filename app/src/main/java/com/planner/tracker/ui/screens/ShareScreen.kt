@@ -417,7 +417,7 @@ fun ShareGroupCard(
                         OutlinedTextField(
                             value = groupCode,
                             onValueChange = { groupCode = it },
-                            label = { Text("6자리 초대 코드 입력 (예: GP-XXXXXX)") },
+                            label = { Text("초대 코드 입력 (GP- 포함)") },
                             singleLine = true,
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = Accent,

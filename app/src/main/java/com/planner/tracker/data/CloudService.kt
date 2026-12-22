@@ -10,6 +10,8 @@ import com.google.firebase.storage.FirebaseStorage
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.tasks.await
 import java.util.UUID
 import kotlin.coroutines.resume
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -143,196 +145,73 @@ object CloudService {
 
     // Create Group
     suspend fun createGroup(groupName: String, userId: String): Result<String> {
-        return try {
-            val code = generateGroupCode()
-            val groupInfo = GroupInfo(
-                groupId = code,
-                name = groupName,
-                createdBy = userId,
-                createdAt = System.currentTimeMillis(),
-                members = listOf(userId)
-            )
-            // Create group document
-            val createResult = suspendCancellableCoroutine<Result<String>> { continuation ->
-                firestore.collection("groups").document(code).set(groupInfo)
-                    .addOnCompleteListener { task ->
-                        if (task.isSuccessful) {
-                            continuation.resume(Result.success(code))
-                        } else {
-                            continuation.resume(Result.failure(task.exception ?: Exception("Group creation failed")))
-                        }
-                    }
-            }
-            if (createResult.isSuccess) {
-                // Update user document
-                suspendCancellableCoroutine<Result<String>> { continuation ->
-                    firestore.collection("users").document(userId).update("groupId", code)
-                        .addOnCompleteListener { task ->
-                            if (task.isSuccessful) {
-                                continuation.resume(Result.success(code))
-                            } else {
-                                continuation.resume(Result.failure(task.exception ?: Exception("Failed to update user's group ID")))
-                            }
-                        }
-                }
-            } else {
-                createResult
-            }
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
+        val code = "GP-" + UUID.randomUUID().toString().replace("-", "").uppercase()
+        val group = GroupInfo(code, groupName, userId, System.currentTimeMillis(), listOf(userId))
+        return changeMembership(code, userId, create = group)
     }
 
-    // Join Group
     suspend fun joinGroup(groupCode: String, userId: String): Result<String> {
-        return try {
-            val cleanCode = groupCode.trim().uppercase()
-            // Verify group exists
-            val groupSnapshot = suspendCancellableCoroutine<com.google.firebase.firestore.DocumentSnapshot?> { continuation ->
-                firestore.collection("groups").document(cleanCode).get()
-                    .addOnCompleteListener { task ->
-                        if (task.isSuccessful) {
-                            continuation.resume(task.result)
-                        } else {
-                            continuation.resume(null)
-                        }
-                    }
-            }
-            if (groupSnapshot == null || !groupSnapshot.exists()) {
-                return Result.failure(Exception("유효하지 않은 초대 코드입니다."))
-            }
+        val code = groupCode.trim().uppercase()
+        if (!Regex("GP-([A-Z0-9]{6}|[A-F0-9]{32})").matches(code)) {
+            return Result.failure(IllegalArgumentException("초대 코드 형식을 확인하세요."))
+        }
+        return changeMembership(code, userId)
+    }
 
-            // arrayUnion으로 원자적 멤버 추가 (클라이언트 직접 배열 수정 방지)
-            val updateGroupResult = suspendCancellableCoroutine<Result<String>> { continuation ->
-                firestore.collection("groups").document(cleanCode)
-                    .update("members", FieldValue.arrayUnion(userId))
-                    .addOnCompleteListener { task ->
-                        if (task.isSuccessful) {
-                            continuation.resume(Result.success(cleanCode))
-                        } else {
-                            continuation.resume(Result.failure(task.exception ?: Exception("Failed to update group members")))
-                        }
-                    }
+    suspend fun leaveGroup(userId: String, groupCode: String): Result<Unit> =
+        changeMembership(groupCode, userId, leave = true).map { Unit }
+
+    // An invite permits a blind self-join. Never expose group details before joining.
+    private suspend fun changeMembership(
+        code: String, uid: String, create: GroupInfo? = null, leave: Boolean = false
+    ): Result<String> = try {
+        val group = firestore.collection("groups").document(code)
+        val profile = firestore.collection("users").document(uid)
+        firestore.runBatch { batch ->
+            when {
+                create != null -> batch.set(group, create)
+                leave -> batch.update(group, "members", FieldValue.arrayRemove(uid))
+                else -> batch.update(group, "members", FieldValue.arrayUnion(uid))
             }
-            if (updateGroupResult.isSuccess) {
-                // Update user document
-                suspendCancellableCoroutine<Result<String>> { continuation ->
-                    firestore.collection("users").document(userId).update("groupId", cleanCode)
-                        .addOnCompleteListener { task ->
-                            if (task.isSuccessful) {
-                                continuation.resume(Result.success(cleanCode))
-                            } else {
-                                continuation.resume(Result.failure(task.exception ?: Exception("Failed to update user's group ID")))
-                            }
-                        }
-                }
+            batch.update(profile, "groupId", if (leave) FieldValue.delete() else code)
+        }.await()
+        Result.success(code)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
+    suspend fun uploadPhoto(groupId: String, localUri: Uri, key: String): String {
+        val ref = storage.reference.child("groups/$groupId/photos/$key.jpg")
+        ref.putFile(localUri).await()
+        return ref.downloadUrl.await().toString()
+    }
+
+    // Existing numeric IDs are used only when the legacy document belongs to this user.
+    suspend fun writeEntry(groupId: String, uid: String, name: String, entry: Entry, delete: Boolean = false) {
+        val entries = firestore.collection("groups").document(groupId).collection("entries")
+        firestore.runTransaction { tx ->
+            val legacy = entry.legacyId?.let { tx.get(entries.document(it.toString())) }
+            val current = legacy?.takeIf { it.getString("userId") == uid }
+                ?: tx.get(entries.document(entry.syncId))
+            if (delete) {
+                if (current.exists()) tx.delete(current.reference)
+            } else if (current.exists()) {
+                tx.update(current.reference, mapOf(
+                    "category" to entry.category, "minutes" to entry.minutes,
+                    "note" to entry.note, "photoUrl" to entry.photoUrl,
+                    "userName" to name, "date" to entry.date
+                ))
             } else {
-                updateGroupResult
+                tx.set(current.reference, SharedEntry(
+                    id = current.id, category = entry.category, minutes = entry.minutes,
+                    note = entry.note, photoUrl = entry.photoUrl, userId = uid,
+                    userName = name, date = entry.date, createdAt = System.currentTimeMillis()
+                ))
             }
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-
-    // Leave Group
-    suspend fun leaveGroup(userId: String, groupCode: String): Result<Unit> {
-        return try {
-            // arrayRemove로 원자적 멤버 제거 (그룹 전체 조회 불필요)
-            suspendCancellableCoroutine<Unit> { continuation ->
-                firestore.collection("groups").document(groupCode)
-                    .update("members", FieldValue.arrayRemove(userId))
-                    .addOnCompleteListener { continuation.resume(Unit) }
-            }
-            // Update user document — groupId 초기화
-            suspendCancellableCoroutine<Result<Unit>> { continuation ->
-                firestore.collection("users").document(userId)
-                    .update("groupId", FieldValue.delete())
-                    .addOnCompleteListener { task ->
-                        if (task.isSuccessful) {
-                            continuation.resume(Result.success(Unit))
-                        } else {
-                            continuation.resume(Result.failure(task.exception ?: Exception("Failed to clear group ID")))
-                        }
-                    }
-            }
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-
-    // Upload photo to Firebase Storage
-    suspend fun uploadPhoto(groupId: String, localUri: Uri): Result<String> {
-        val filename = "photo_${UUID.randomUUID()}.jpg"
-        val ref = storage.reference.child("groups/$groupId/photos/$filename")
-        return suspendCancellableCoroutine { continuation ->
-            ref.putFile(localUri)
-                .continueWithTask { task ->
-                    if (!task.isSuccessful) {
-                        task.exception?.let { throw it }
-                    }
-                    ref.downloadUrl
-                }
-                .addOnSuccessListener { uri ->
-                    continuation.resume(Result.success(uri.toString()))
-                }
-                .addOnFailureListener { e ->
-                    continuation.resume(Result.failure(e))
-                }
-        }
-    }
-
-    // Upload shared entry to Firestore under group collection
-    suspend fun shareEntry(entry: SharedEntry, groupId: String): Result<Unit> {
-        return suspendCancellableCoroutine { continuation ->
-            firestore.collection("groups")
-                .document(groupId)
-                .collection("entries")
-                .add(entry)
-                .addOnSuccessListener { continuation.resume(Result.success(Unit)) }
-                .addOnFailureListener { e -> continuation.resume(Result.failure(e)) }
-        }
-    }
-
-    // Sync entry to Firestore
-    suspend fun syncEntry(groupId: String, entry: Entry, userId: String, userName: String): Result<Unit> {
-        return suspendCancellableCoroutine<Result<Unit>> { continuation ->
-            val documentId = entry.id.toString()
-            val sharedEntry = SharedEntry(
-                id = documentId,
-                category = entry.category,
-                minutes = entry.minutes,
-                note = entry.note,
-                photoUrl = entry.photoUrl,
-                userId = userId,
-                userName = userName,
-                date = entry.date,
-                createdAt = System.currentTimeMillis()
-            )
-            firestore.collection("groups").document(groupId)
-                .collection("entries").document(documentId).set(sharedEntry)
-                .addOnCompleteListener { task ->
-                    if (task.isSuccessful) {
-                        continuation.resume(Result.success(Unit))
-                    } else {
-                        continuation.resume(Result.failure(task.exception ?: Exception("Failed to sync entry")))
-                    }
-                }
-        }
-    }
-
-    // Delete synced entry
-    suspend fun deleteSyncedEntry(groupId: String, entryId: Long): Result<Unit> {
-        return suspendCancellableCoroutine<Result<Unit>> { continuation ->
-            firestore.collection("groups").document(groupId)
-                .collection("entries").document(entryId.toString()).delete()
-                .addOnCompleteListener { task ->
-                    if (task.isSuccessful) {
-                        continuation.resume(Result.success(Unit))
-                    } else {
-                        continuation.resume(Result.failure(task.exception ?: Exception("Failed to delete remote entry")))
-                    }
-                }
-        }
+            Unit
+        }.await()
     }
 
     // Subscribe to Shared Feed (Realtime)
@@ -349,7 +228,9 @@ object CloudService {
                 return@addSnapshotListener
             }
             if (snapshot != null) {
-                val list = snapshot.toObjects(SharedEntry::class.java)
+                val list = snapshot.documents.mapNotNull { doc ->
+                    doc.toObject(SharedEntry::class.java)?.copy(id = doc.id)
+                }
                 trySend(list)
             }
         }
@@ -371,12 +252,4 @@ object CloudService {
         }
     }
 
-    // Helper: Generate a unique 6-digit uppercase code (e.g. GP-XXXXXX)
-    private fun generateGroupCode(): String {
-        val allowedChars = ('A'..'Z') + ('0'..'9')
-        val randomString = (1..6)
-            .map { allowedChars.random() }
-            .joinToString("")
-        return "GP-$randomString"
-    }
 }

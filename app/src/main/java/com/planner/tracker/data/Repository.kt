@@ -64,7 +64,7 @@ class Repository(
 
     suspend fun deleteCategory(name: String) = categoryDao.delete(name)
 
-    suspend fun getAllDistinctDates(): List<Long> = entryDao.getAllDistinctDates()
+    fun observeDates(): Flow<List<Long>> = entryDao.observeDates()
 
     fun getGpsEntries(): Flow<List<Entry>> = entryDao.getGpsEntries()
 
@@ -108,7 +108,7 @@ class Repository(
         fun getWeekRange(now: Long = System.currentTimeMillis()): Pair<Long, Long> {
             val cal = Calendar.getInstance().apply {
                 timeInMillis = now
-                set(Calendar.DAY_OF_WEEK, Calendar.MONDAY)
+                add(Calendar.DAY_OF_MONTH, -((get(Calendar.DAY_OF_WEEK) + 5) % 7))
                 set(Calendar.HOUR_OF_DAY, 0)
                 set(Calendar.MINUTE, 0)
                 set(Calendar.SECOND, 0)
