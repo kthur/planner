@@ -6,6 +6,28 @@ plugins {
     id("com.google.firebase.crashlytics")
 }
 
+val ciVersionCode = (findProperty("APP_VERSION_CODE") as? String)?.toIntOrNull()
+    ?: System.getenv("APP_VERSION_CODE")?.toIntOrNull()
+    ?: 1
+val ciVersionName = (findProperty("APP_VERSION_NAME") as? String)?.takeIf { it.isNotBlank() }
+    ?: System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() }
+    ?: "1.0"
+
+val signingStorePath = (findProperty("SIGNING_STORE_FILE") as? String)?.takeIf { it.isNotBlank() }
+    ?: System.getenv("SIGNING_STORE_FILE")?.takeIf { it.isNotBlank() }
+val signingStorePassword = (findProperty("SIGNING_STORE_PASSWORD") as? String)?.takeIf { it.isNotBlank() }
+    ?: System.getenv("SIGNING_STORE_PASSWORD")?.takeIf { it.isNotBlank() }
+val signingKeyAlias = (findProperty("SIGNING_KEY_ALIAS") as? String)?.takeIf { it.isNotBlank() }
+    ?: System.getenv("SIGNING_KEY_ALIAS")?.takeIf { it.isNotBlank() }
+val signingKeyPassword = (findProperty("SIGNING_KEY_PASSWORD") as? String)?.takeIf { it.isNotBlank() }
+    ?: System.getenv("SIGNING_KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+
+val hasCiSigning = signingStorePath != null &&
+    file(signingStorePath).exists() &&
+    signingStorePassword != null &&
+    signingKeyAlias != null &&
+    signingKeyPassword != null
+
 android {
     namespace = "com.planner.tracker"
     compileSdk = 34
@@ -14,18 +36,36 @@ android {
         applicationId = "com.planner.tracker"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = ciVersionCode
+        versionName = ciVersionName
+    }
+
+    signingConfigs {
+        if (hasCiSigning) {
+            create("ciSigning") {
+                storeFile = file(signingStorePath!!)
+                storePassword = signingStorePassword
+                keyAlias = signingKeyAlias
+                keyPassword = signingKeyPassword
+            }
+        }
     }
 
     buildTypes {
         debug {
             isMinifyEnabled = false
+            if (hasCiSigning) {
+                signingConfig = signingConfigs.getByName("ciSigning")
+            }
         }
         release {
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hasCiSigning) {
+                signingConfigs.getByName("ciSigning")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 

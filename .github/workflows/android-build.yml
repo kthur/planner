@@ -15,6 +15,12 @@ jobs:
     runs-on: ubuntu-latest
     env:
       FIREBASE_WEAR_APP_ID: ${{ secrets.FIREBASE_WEAR_APP_ID }}
+      APP_VERSION_CODE: ${{ github.run_number }}
+      APP_VERSION_NAME: 1.0.${{ github.run_number }}
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      SIGNING_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      SIGNING_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      SIGNING_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
 
     steps:
       - name: Checkout repository
@@ -28,6 +34,16 @@ jobs:
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v3
+
+      - name: Decode Android Keystore
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "${{ runner.temp }}/signing.keystore"
+            echo "SIGNING_STORE_FILE=${{ runner.temp }}/signing.keystore" >> "$GITHUB_ENV"
+            echo "Using persistent CI keystore."
+          else
+            echo "::warning::ANDROID_KEYSTORE_BASE64 secret is not set. Falling back to ephemeral debug keystore (in-place APK updates will fail until configured)."
+          fi
 
       - name: Build with Gradle
         run: ./gradlew assembleDebug
@@ -70,6 +86,13 @@ jobs:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     permissions:
       contents: write
+    env:
+      APP_VERSION_CODE: ${{ github.run_number }}
+      APP_VERSION_NAME: 1.0.${{ github.run_number }}
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      SIGNING_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      SIGNING_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      SIGNING_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
 
     steps:
       - name: Checkout repository
@@ -83,6 +106,16 @@ jobs:
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v3
+
+      - name: Decode Android Keystore
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "${{ runner.temp }}/signing.keystore"
+            echo "SIGNING_STORE_FILE=${{ runner.temp }}/signing.keystore" >> "$GITHUB_ENV"
+            echo "Using persistent CI keystore."
+          else
+            echo "::warning::ANDROID_KEYSTORE_BASE64 secret is not set. Falling back to ephemeral debug keystore (in-place APK updates will fail until configured)."
+          fi
 
       - name: Build release APK and AAB
         run: |
