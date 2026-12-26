@@ -29,7 +29,16 @@ jobs:
           node-version: '22'
 
       - name: Test Firestore Security Rules in Emulator
-        run: npx -y firebase-tools@latest emulators:exec --non-interactive --only firestore --project demo-planner "node tests/firestore.mjs"
+        run: |
+          set +e
+          npx -y firebase-tools@latest emulators:exec --non-interactive --only firestore --project demo-planner "node tests/firestore.mjs" > /tmp/firestore-test.log 2>&1
+          rc=$?
+          cat /tmp/firestore-test.log
+          if [ "$rc" -ne 0 ]; then
+            summary=$(tail -n 25 /tmp/firestore-test.log | tr '\n' ' ' | sed 's/%/%25/g; s/\r/%0D/g' | cut -c1-1200)
+            echo "::error title=Firestore Rules Test Failed::${summary}"
+            exit "$rc"
+          fi
 
   build:
     runs-on: ubuntu-latest
