@@ -128,14 +128,20 @@ fun QuickRecordBottomSheet(
         planItemId: Long?
     ) -> Unit,
     onUseTemplate: (Template) -> Unit,
+    onAddCategory: ((displayName: String, colorHex: String, entryType: String) -> String)? = null,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     var mode by remember(initialMode) { mutableStateOf(initialMode) }
-    var selectedCategory by remember(initialCategory, categories) {
+    var selectedCategory by remember(initialCategory) {
         mutableStateOf(initialCategory ?: categories.firstOrNull()?.name.orEmpty())
+    }
+    LaunchedEffect(categories) {
+        if (selectedCategory.isBlank() && categories.isNotEmpty()) {
+            selectedCategory = categories.first().name
+        }
     }
     var selectedGoalId by remember(initialGoalId) { mutableStateOf(initialGoalId) }
 
@@ -148,6 +154,7 @@ fun QuickRecordBottomSheet(
     var skipLocationOnce by remember { mutableStateOf(false) }
     var expandDetails by remember { mutableStateOf(false) }
     var showPhotoDialog by remember { mutableStateOf(false) }
+    var showAddCategoryDialog by remember { mutableStateOf(false) }
     var showLocationRationale by remember { mutableStateOf(false) }
     var tempPhotoPath by rememberSaveable { mutableStateOf("") }
 
@@ -208,6 +215,18 @@ fun QuickRecordBottomSheet(
     val rangeResult = remember(startTimeMs, endTimeMs) { TimeUtils.resolveRange(startTimeMs, endTimeMs) }
     val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
     val dateFmt = remember { SimpleDateFormat("M월 d일 (E)", Locale.KOREA) }
+
+    if (showAddCategoryDialog && onAddCategory != null) {
+        QuickAddCategoryDialog(
+            existingCategories = categories,
+            onDismiss = { showAddCategoryDialog = false },
+            onConfirm = { display, hex, type ->
+                val slug = onAddCategory(display, hex, type)
+                selectedCategory = slug
+                showAddCategoryDialog = false
+            }
+        )
+    }
 
     if (showLocationRationale) {
         AlertDialog(
@@ -372,7 +391,10 @@ fun QuickRecordBottomSheet(
             CategorySelector(
                 categories = categories,
                 selected = selectedCategory,
-                onSelect = { selectedCategory = it }
+                onSelect = { selectedCategory = it },
+                onAddClick = if (onAddCategory != null) {
+                    { showAddCategoryDialog = true }
+                } else null
             )
 
             Spacer(Modifier.height(14.dp))

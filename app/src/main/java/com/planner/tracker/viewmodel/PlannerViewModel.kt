@@ -894,6 +894,18 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     // ─── Categories ───────────────────────────────────────────────────────────
+    fun createCategory(displayName: String, colorHex: String, entryType: String = "DURATION"): String {
+        val cleanDisplay = displayName.trim()
+        val existing = categories.value.firstOrNull { it.displayName.equals(cleanDisplay, ignoreCase = true) }
+        if (existing != null) {
+            if (existing.isArchived) unarchiveCategory(existing.name)
+            return existing.name
+        }
+        val slug = "cat_${System.currentTimeMillis()}"
+        addCategory(slug, cleanDisplay, colorHex, entryType)
+        return slug
+    }
+
     fun addCategory(name: String, displayName: String, colorHex: String, entryType: String = "DURATION") {
         viewModelScope.launch {
             val nextOrder = (categories.value.maxOfOrNull { it.sortOrder } ?: 0) + 1
