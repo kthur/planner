@@ -7,12 +7,18 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-@Database(entities = [Entry::class, Goal::class, CategoryEntity::class, Template::class, PendingDelete::class], version = 14, exportSchema = false)
+@Database(
+    entities = [Entry::class, Goal::class, CategoryEntity::class, Template::class, PendingDelete::class, PlanItem::class, Reflection::class],
+    version = 15,
+    exportSchema = false
+)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun entryDao(): EntryDao
     abstract fun goalDao(): GoalDao
     abstract fun categoryDao(): CategoryDao
     abstract fun templateDao(): TemplateDao
+    abstract fun planItemDao(): PlanItemDao
+    abstract fun reflectionDao(): ReflectionDao
 
     companion object {
         @Volatile
@@ -133,6 +139,98 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_14_15 = object : Migration(14, 15) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // 1. entries extension + durationSeconds backfill
+                db.execSQL("ALTER TABLE entries ADD COLUMN goalId INTEGER")
+                db.execSQL("ALTER TABLE entries ADD COLUMN planItemId INTEGER")
+                db.execSQL("ALTER TABLE entries ADD COLUMN durationSeconds INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE entries ADD COLUMN updatedAt INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("UPDATE entries SET durationSeconds = minutes * 60, updatedAt = CASE WHEN endTime > 0 THEN endTime ELSE date END")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_entries_goalId ON entries(goalId)")
+
+                // 2. goals redesign + safe backfill for legacy DAILY/WEEKLY/BOTH rows
+                db.execSQL("ALTER TABLE goals ADD COLUMN title TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE goals ADD COLUMN periodKey TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE goals ADD COLUMN startDate INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE goals ADD COLUMN endDate INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE goals ADD COLUMN targetType TEXT NOT NULL DEFAULT 'DURATION'")
+                db.execSQL("ALTER TABLE goals ADD COLUMN autoComplete INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE goals ADD COLUMN status TEXT NOT NULL DEFAULT 'ACTIVE'")
+                db.execSQL("ALTER TABLE goals ADD COLUMN completedAt INTEGER")
+                db.execSQL("ALTER TABLE goals ADD COLUMN createdAt INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("""
+                    UPDATE goals SET
+                        title = description,
+                        status = CASE WHEN isCompleted = 1 THEN 'COMPLETED' ELSE 'ACTIVE' END,
+                        periodKey = CASE WHEN periodType = 'MONTHLY' THEN yearMonth ELSE '' END,
+                        targetType = CASE
+                            WHEN targetMinutes > 0 AND targetCount > 0 THEN 'BOTH'
+                            WHEN targetCount > 0 AND targetMinutes = 0 THEN 'COUNT'
+                            ELSE 'DURATION'
+                        END,
+                        startDate = CASE
+                            WHEN yearMonth GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]'
+                            THEN strftime('%s', yearMonth || '-01 00:00:00', 'utc') * 1000
+                            ELSE 0
+                        END,
+                        endDate = CASE
+                            WHEN yearMonth GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]'
+                            THEN strftime('%s', yearMonth || '-01 00:00:00', '+1 month', 'utc') * 1000 - 1
+                            ELSE 0
+                        END
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_goals_category ON goals(category)")
+
+                // 3. categories sortOrder + soft archive
+                db.execSQL("ALTER TABLE categories ADD COLUMN sortOrder INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE categories ADD COLUMN isArchived INTEGER NOT NULL DEFAULT 0")
+
+                // 4. templates location coords + goalId + sortOrder
+                db.execSQL("ALTER TABLE templates ADD COLUMN latitude REAL")
+                db.execSQL("ALTER TABLE templates ADD COLUMN longitude REAL")
+                db.execSQL("ALTER TABLE templates ADD COLUMN goalId INTEGER")
+                db.execSQL("ALTER TABLE templates ADD COLUMN sortOrder INTEGER NOT NULL DEFAULT 0")
+
+                // 5. plan_items table
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS plan_items (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        date INTEGER NOT NULL,
+                        goalId INTEGER,
+                        category TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        plannedMinutes INTEGER NOT NULL DEFAULT 0,
+                        plannedCount INTEGER NOT NULL DEFAULT 0,
+                        scheduledStartTime INTEGER,
+                        scheduledEndTime INTEGER,
+                        status TEXT NOT NULL DEFAULT 'PENDING',
+                        linkedEntryId INTEGER,
+                        sortOrder INTEGER NOT NULL DEFAULT 0,
+                        createdAt INTEGER NOT NULL DEFAULT 0
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_plan_items_date ON plan_items(date)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_plan_items_goalId ON plan_items(goalId)")
+
+                // 6. reflections table
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS reflections (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        periodType TEXT NOT NULL,
+                        periodKey TEXT NOT NULL,
+                        rating INTEGER NOT NULL DEFAULT 3,
+                        wins TEXT NOT NULL DEFAULT '',
+                        blockers TEXT NOT NULL DEFAULT '',
+                        nextAction TEXT NOT NULL DEFAULT '',
+                        createdAt INTEGER NOT NULL DEFAULT 0,
+                        updatedAt INTEGER NOT NULL DEFAULT 0
+                    )
+                """.trimIndent())
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_reflections_period ON reflections(periodType, periodKey)")
+            }
+        }
+
         val DB_CALLBACK = object : RoomDatabase.Callback() {
             override fun onCreate(db: SupportSQLiteDatabase) {
                 super.onCreate(db)
@@ -153,7 +251,11 @@ abstract class AppDatabase : RoomDatabase() {
                     "planner_db"
                 )
                 .addCallback(DB_CALLBACK)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14)
+                .addMigrations(
+                    MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6,
+                    MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11,
+                    MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15
+                )
                 .build()
                 .also { INSTANCE = it }
             }

@@ -36,7 +36,12 @@ private val LightColorScheme = lightColorScheme(
 
 @Composable
 fun PlannerTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    themeMode: String = "DARK",
+    darkTheme: Boolean = when (themeMode) {
+        "LIGHT" -> false
+        "SYSTEM" -> isSystemInDarkTheme()
+        else -> true
+    },
     content: @Composable () -> Unit
 ) {
     MaterialTheme(

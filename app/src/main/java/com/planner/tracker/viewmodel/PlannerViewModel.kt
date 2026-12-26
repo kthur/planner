@@ -2,80 +2,74 @@ package com.planner.tracker.viewmodel
 
 import android.app.Application
 import android.widget.Toast
-import androidx.room.withTransaction
-import com.planner.tracker.data.PendingDelete
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.flow.catch
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.content.Context
-import androidx.core.app.NotificationCompat
-import android.content.Intent
-import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import android.net.Uri
-import com.planner.tracker.data.CloudService
-import com.planner.tracker.data.AppDatabase
+import androidx.room.withTransaction
+import com.google.firebase.messaging.FirebaseMessaging
+import com.planner.tracker.PlannerApp
+import com.planner.tracker.data.ActiveTimerState
+import com.planner.tracker.data.CalendarSyncManager
+import com.planner.tracker.data.CategoryDurationStat
 import com.planner.tracker.data.CategoryEntity
-import com.planner.tracker.data.CategoryStat
-import com.planner.tracker.data.DailyCategoryStat
+import com.planner.tracker.data.CloudService
+import com.planner.tracker.data.DailyCategoryDurationStat
 import com.planner.tracker.data.DailyStat
 import com.planner.tracker.data.Entry
 import com.planner.tracker.data.Goal
-import com.planner.tracker.data.Repository
-import com.planner.tracker.data.CalendarSyncManager
-import com.planner.tracker.data.WearDataManager
-import com.planner.tracker.data.NetworkMonitor
-import com.planner.tracker.data.Template
-import com.planner.tracker.data.TemplateDao
 import com.planner.tracker.data.HourStat
+import com.planner.tracker.data.NetworkMonitor
+import com.planner.tracker.data.PendingDelete
+import com.planner.tracker.data.PlanItem
+import com.planner.tracker.data.Reflection
+import com.planner.tracker.data.Repository
+import com.planner.tracker.data.Template
+import com.planner.tracker.data.UserPreferences
+import com.planner.tracker.data.WearDataManager
+import com.planner.tracker.domain.GoalProgress
+import com.planner.tracker.domain.TimeUtils
 import com.planner.tracker.util.LocationHelper
 import com.planner.tracker.util.LocationResult
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
+import com.planner.tracker.workers.InactivityCheckWorker
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.firstOrNull
-import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.Calendar
+import java.util.UUID
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class PlannerViewModel(application: Application) : AndroidViewModel(application) {
 
-    // ─── SharedPreferences 키 상수 ───────────────────────────────────────────
-    companion object {
-        private const val PREFS_TRACKER        = "tracker_prefs"
-        private const val PREFS_GOAL_REMINDER  = "goal_reminder_prefs"
-        private const val PREFS_GPS            = "gps_prefs"
+    private val app = application as PlannerApp
+    private val container = app.container
+    private val db = container.database
+    private val repository: Repository = container.repository
+    private val prefsRepo = container.preferences
+    val goalProgressUseCase = container.goalProgressUseCase
+    val planUseCase = container.planUseCase
+    val insightsUseCase = container.insightsUseCase
+    val trackingManager = container.trackingManager
+    private val syncManager = container.syncManager
+    private val templateDao = db.templateDao()
 
-        private const val KEY_IS_TRACKING       = "is_tracking"
-        private const val KEY_START_ELAPSED     = "start_elapsed"
-        private const val KEY_TARGET_SEC        = "target_sec"
-        private const val KEY_TIMER_MINUTES     = "timer_minutes"
-        private const val KEY_NOTE              = "note"
-        private const val KEY_CATEGORIES        = "categories"
-        private const val KEY_CATEGORY_DISPLAYS = "category_displays"
-        private const val KEY_PHOTO_URI         = "photo_uri"
-        private const val KEY_LAST_NOTIFIED_KEY = "last_notified_key"  // "YYYY-DDD" 형식
-        private const val KEY_GPS_DEFAULT_ENABLED = "gps_default_enabled"
-    }
-
-    private val repository: Repository
+    val userPreferences: StateFlow<UserPreferences> = prefsRepo.preferencesFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, UserPreferences())
 
     private val _selectedDate = MutableStateFlow(System.currentTimeMillis())
     val selectedDate: StateFlow<Long> = _selectedDate
@@ -86,23 +80,38 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
     private val _currentMonth = MutableStateFlow(Calendar.getInstance().get(Calendar.MONTH) + 1)
     val currentMonth: StateFlow<Int> = _currentMonth
 
+    // Midnight rollover ticker so today summaries, widgets, and Wear complications reset at 00:00
+    private val _todayDayStart = MutableStateFlow(Repository.getDayRange(System.currentTimeMillis()).first)
+    val todayDayStart: StateFlow<Long> = _todayDayStart
+
     val entriesForSelectedDate: StateFlow<List<Entry>>
-
-    val monthlyStats: StateFlow<List<CategoryStat>>
-
-    val dailyStats: StateFlow<List<CategoryStat>>
-
-    val weeklyStats: StateFlow<List<CategoryStat>>
-
+    val todayEntries: StateFlow<List<Entry>>
+    val dailyStats: StateFlow<List<CategoryDurationStat>>
+    val weeklyStats: StateFlow<List<CategoryDurationStat>>
+    val monthlyStats: StateFlow<List<CategoryDurationStat>>
     val weeklyDailyStats: StateFlow<List<DailyStat>>
-
     val monthlyDailyStats: StateFlow<List<DailyStat>>
+    val weeklyDailyCategoryStats: StateFlow<List<DailyCategoryDurationStat>>
+    val monthlyDailyCategoryMap: StateFlow<Map<Long, List<String>>>
+    val hourlyStats: StateFlow<List<HourStat>>
 
     val goals: StateFlow<List<Goal>>
+    val allActiveGoals: StateFlow<List<Goal>>
+    val goalProgressMap: StateFlow<Map<Long, GoalProgress>>
 
+    val activeCategories: StateFlow<List<CategoryEntity>>
     val categories: StateFlow<List<CategoryEntity>>
 
-    val categoryProgress: StateFlow<Map<String, Pair<Int, Int>>>
+    val templates: StateFlow<List<Template>>
+    val gpsEntries: StateFlow<List<Entry>>
+
+    val todayPlanItems: StateFlow<List<PlanItem>>
+    val selectedDayPlanItems: StateFlow<List<PlanItem>>
+    val carryOverPlanItems: StateFlow<List<PlanItem>>
+    val suggestedGoalsForToday: StateFlow<List<Goal>>
+
+    val currentWeeklyReflection: StateFlow<Reflection?>
+    val currentMonthlyReflection: StateFlow<Reflection?>
 
     private val _currentStreak = MutableStateFlow(0)
     val currentStreak: StateFlow<Int> = _currentStreak
@@ -110,50 +119,21 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
     private val _longestStreak = MutableStateFlow(0)
     val longestStreak: StateFlow<Int> = _longestStreak
 
-    private val _isTracking = MutableStateFlow(false)
-    val isTracking: StateFlow<Boolean> = _isTracking
+    // Timer delegates from TrackingManager (Wall-Clock Epoch + Pause/Resume)
+    val timerState: StateFlow<ActiveTimerState> = trackingManager.timerState
+    val elapsedSeconds: StateFlow<Long> = trackingManager.elapsedSeconds
+    val alarmTriggered: StateFlow<Boolean> = trackingManager.alarmTriggered
 
-    // ─── 위치 상태 ────────────────────────────────────────────────────────────
-    private val _isGpsDefaultEnabled = MutableStateFlow(
-        application.getSharedPreferences(PREFS_GPS, Context.MODE_PRIVATE)
-            .getBoolean(KEY_GPS_DEFAULT_ENABLED, true)
-    )
-    val isGpsDefaultEnabled: StateFlow<Boolean> = _isGpsDefaultEnabled
-
+    // Location state
     private val _locationState = MutableStateFlow<LocationResult?>(null)
     val locationState: StateFlow<LocationResult?> = _locationState
 
     private val _isFetchingLocation = MutableStateFlow(false)
     val isFetchingLocation: StateFlow<Boolean> = _isFetchingLocation
 
-    val gpsEntries: StateFlow<List<Entry>>
-
-    private val _elapsedSeconds = MutableStateFlow(0L)
-    val elapsedSeconds: StateFlow<Long> = _elapsedSeconds
-
-    private val _alarmTriggered = MutableStateFlow(false)
-    val alarmTriggered: StateFlow<Boolean> = _alarmTriggered
-
-    private val _restoredNote = MutableStateFlow("")
-    val restoredNote: StateFlow<String> = _restoredNote
-
-    private val _restoredCategories = MutableStateFlow<Set<String>>(emptySet())
-    val restoredCategories: StateFlow<Set<String>> = _restoredCategories
-
-    private val _restoredPhotoUri = MutableStateFlow<String?>(null)
-    val restoredPhotoUri: StateFlow<String?> = _restoredPhotoUri
-
-    private var _trackingStartedAt = 0L
-    private var trackingJob: Job? = null
-    private var timerTargetSec = 0
-
-    val weeklyDailyCategoryStats: StateFlow<List<DailyCategoryStat>>
-
-    val monthlyDailyCategoryMap: StateFlow<Map<Long, List<String>>>
-
-    private val templateDao: TemplateDao
-    val templates: StateFlow<List<Template>>
-    val hourlyStats: StateFlow<List<HourStat>>
+    // Snackbar / celebration events
+    private val _celebrationMessage = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val celebrationMessage: SharedFlow<String> = _celebrationMessage.asSharedFlow()
 
     // Firebase states
     val currentUserState = CloudService.getAuthStateFlow().stateIn(
@@ -162,138 +142,158 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
 
     val userProfileState = currentUserState.flatMapLatest { user ->
         if (user != null) {
-            CloudService.getUserProfileFlow(user.uid)
+            CloudService.getUserProfileFlow(user.uid).catch { emit(null) }
         } else {
-            kotlinx.coroutines.flow.flowOf(null)
+            flowOf(null)
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     val sharedFeed = userProfileState.flatMapLatest { profile ->
-        if (profile?.groupId != null) {
-            CloudService.subscribeToFeed(profile.groupId).catch { emit(emptyList()) }
+        if (!profile?.groupId.isNullOrBlank()) {
+            CloudService.subscribeToFeed(profile!!.groupId!!).catch { emit(emptyList()) }
         } else {
-            kotlinx.coroutines.flow.flowOf(emptyList())
+            flowOf(emptyList())
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    private val db = AppDatabase.getInstance(application)
-    private val syncMutex = Mutex()
+    val groupGoals = userProfileState.flatMapLatest { profile ->
+        if (!profile?.groupId.isNullOrBlank()) {
+            CloudService.subscribeToGroupGoals(profile!!.groupId!!).catch { emit(emptyList()) }
+        } else {
+            flowOf(emptyList())
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     init {
-        repository = Repository(db.entryDao(), db.goalDao(), db.categoryDao())
-        templateDao = db.templateDao()
+        templates = templateDao.getAll()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-        templates = templateDao.getAll().stateIn(
-            viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList()
-        )
+        activeCategories = repository.getActiveCategories()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+        categories = repository.getAllCategories()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+        gpsEntries = repository.getGpsEntries()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
         hourlyStats = _selectedDate.flatMapLatest { date ->
-            val dayRange = Repository.getDayRange(date)
-            repository.getHourlyStatsInRange(dayRange.first, dayRange.second)
+            val range = Repository.getDayRange(date)
+            repository.getHourlyStatsInRange(range.first, range.second)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-        gpsEntries = repository.getGpsEntries().stateIn(
-            viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList()
-        )
-
-        if (_isGpsDefaultEnabled.value && LocationHelper.hasLocationPermission(application)) {
-            fetchCurrentLocation()
-        }
-
-        categories = repository.getAllCategories().stateIn(
-            viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList()
-        )
-
-        viewModelScope.launch {
-            categories.collect { catList ->
-                WearDataManager.syncCategories(application, catList)
-            }
-        }
-
-        viewModelScope.launch {
-            userProfileState.collect { profile ->
-                if (profile?.groupId != null) {
-                    syncUnsyncedEntries()
-                }
-            }
-        }
-
-        viewModelScope.launch {
-            NetworkMonitor(application).isOnline.collect { online ->
-                if (online) {
-                    syncUnsyncedEntries()
-                }
-            }
-        }
-
-        viewModelScope.launch {
-            val todayRange = Repository.getDayRange(System.currentTimeMillis())
-            repository.getEntriesByDate(todayRange.first).collect { todayEntries ->
-                val totalMinutes = todayEntries.sumOf { it.minutes }
-                WearDataManager.syncTodayTotalMinutes(application, totalMinutes)
-            }
-        }
 
         entriesForSelectedDate = _selectedDate.flatMapLatest { date ->
-            val dayRange = Repository.getDayRange(date)
-            repository.getEntriesByDate(dayRange.first)
+            val (start, end) = Repository.getDayRange(date)
+            repository.getEntriesWithSpillover(start, end)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-        val monthRange = combine(_currentYear, _currentMonth) { y, m ->
-            Repository.getMonthRange(y, m)
+        todayEntries = _todayDayStart.flatMapLatest { dayStart ->
+            val (start, end) = Repository.getDayRange(dayStart)
+            repository.getEntriesWithSpillover(start, end)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+        val monthRangeFlow = combine(_currentYear, _currentMonth) { y, m ->
+            Triple(y, m, Repository.getMonthRange(y, m))
         }
 
-        monthlyStats = monthRange.flatMapLatest { (start, end) ->
-            repository.getStatsInRange(start, end)
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
         dailyStats = _selectedDate.flatMapLatest { date ->
-            val dayRange = Repository.getDayRange(date)
-            repository.getStatsInRange(dayRange.first, dayRange.second)
+            val (s, e) = Repository.getDayRange(date)
+            repository.getDurationStatsInRange(s, e)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
         weeklyStats = _selectedDate.flatMapLatest { date ->
-            val weekRange = Repository.getWeekRange(date)
-            repository.getStatsInRange(weekRange.first, weekRange.second)
+            val (s, e) = Repository.getWeekRange(date)
+            repository.getDurationStatsInRange(s, e)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+        monthlyStats = monthRangeFlow.flatMapLatest { (_, _, range) ->
+            repository.getDurationStatsInRange(range.first, range.second)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
         weeklyDailyStats = _selectedDate.flatMapLatest { date ->
-            val weekRange = Repository.getWeekRange(date)
-            repository.getDailyStatsInRange(weekRange.first, weekRange.second)
+            val (s, e) = Repository.getWeekRange(date)
+            repository.getDailyStatsInRange(s, e)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-        monthlyDailyStats = monthRange.flatMapLatest { (start, end) ->
-            repository.getDailyStatsInRange(start, end)
+        monthlyDailyStats = monthRangeFlow.flatMapLatest { (_, _, range) ->
+            repository.getDailyStatsInRange(range.first, range.second)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-        goals = combine(_currentYear, _currentMonth) { year, month ->
-            "${year}-${String.format("%02d", month)}"
-        }.flatMapLatest { ym ->
-            repository.getGoalsByMonth(ym)
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-        categoryProgress = goals.combine(monthlyStats) { goals, stats ->
-            val statMap = stats.associate { it.category to it.totalMinutes }
-            goals.associate { goal ->
-                goal.category to ((statMap[goal.category] ?: 0) to goal.targetMinutes)
-            }
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
-
-        // DB 변경 시 자동 갱신: mapLatest(1회성) → flatMapLatest + Flow 기반 DAO 쿼리
         weeklyDailyCategoryStats = _selectedDate.flatMapLatest { date ->
-            val (start, end) = Repository.getWeekRange(date)
-            repository.getDailyCategoryStatsInRange(start, end)
+            val (s, e) = Repository.getWeekRange(date)
+            repository.getDailyCategoryStatsInRange(s, e)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-        // monthlyDailyCategoryMap도 Flow 기반으로 교체
-        monthlyDailyCategoryMap = monthRange.flatMapLatest { (start, end) ->
-            repository.getDailyCategoryStatsInRange(start, end)
+        monthlyDailyCategoryMap = monthRangeFlow.flatMapLatest { (_, _, range) ->
+            repository.getDailyCategoryStatsInRange(range.first, range.second)
         }.mapLatest { stats ->
-            stats.groupBy { it.date }.mapValues { (_, dayStats) ->
-                dayStats.map { it.category }.distinct()
+            stats.groupBy { it.date }.mapValues { (_, list) -> list.map { it.category }.distinct() }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+        goals = monthRangeFlow.flatMapLatest { (y, m, range) ->
+            val ym = String.format("%04d-%02d", y, m)
+            repository.getGoalsOverlappingRange(range.first, range.second, ym)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+        allActiveGoals = repository.getNonArchivedGoals()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+        // Compute GoalProgress over the union of all goal date ranges (supports DAILY/WEEKLY/MONTHLY/CUSTOM)
+        goalProgressMap = combine(goals, _currentYear, _currentMonth, _todayDayStart) { goalList, y, m, todayMs ->
+            GoalQueryContext(goalList, y, m, todayMs)
+        }.flatMapLatest { ctx ->
+            if (ctx.goals.isEmpty()) {
+                flowOf(emptyMap())
+            } else {
+                val monthRange = Repository.getMonthRange(ctx.year, ctx.month)
+                val now = System.currentTimeMillis()
+                val refDate = if (TimeUtils.isSameDay(ctx.todayMs, now)) now else ctx.todayMs
+                val ranges = ctx.goals.map { goalProgressUseCase.resolveRange(it, refDate, ctx.year, ctx.month) }
+                val minStart = minOf(monthRange.first, ranges.minOf { it.first })
+                val maxEnd = maxOf(monthRange.second, ranges.maxOf { it.second })
+                repository.getEntriesBetween(minStart, maxEnd).mapLatest { entries ->
+                    goalProgressUseCase.calculateAll(ctx.goals, entries, refDate, ctx.year, ctx.month)
+                }
             }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
+        todayPlanItems = _todayDayStart.flatMapLatest { dayStart ->
+            planUseCase.observeForDate(dayStart)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+        selectedDayPlanItems = _selectedDate.flatMapLatest { date ->
+            planUseCase.observeForDate(date)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+        carryOverPlanItems = _todayDayStart.flatMapLatest { dayStart ->
+            planUseCase.observeCarryOverCandidates(dayStart)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+        suggestedGoalsForToday = combine(allActiveGoals, todayPlanItems) { activeGoals, plans ->
+            planUseCase.suggestGoalsForToday(activeGoals, plans)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+        currentWeeklyReflection = _selectedDate.flatMapLatest { date ->
+            val key = TimeUtils.periodKeyFor("WEEKLY", date)
+            insightsUseCase.observeReflection("WEEKLY", key)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+        currentMonthlyReflection = monthRangeFlow.flatMapLatest { (y, m, _) ->
+            val key = String.format("%04d-%02d", y, m)
+            insightsUseCase.observeReflection("MONTHLY", key)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+        // Midnight rollover loop
+        viewModelScope.launch {
+            while (true) {
+                val delayMs = TimeUtils.millisUntilNextMidnight()
+                delay(delayMs)
+                _todayDayStart.value = Repository.getDayRange(System.currentTimeMillis()).first
+                syncManager.refreshWidgets()
+            }
+        }
+
+        // Streak calculation
         viewModelScope.launch {
             repository.observeDates().distinctUntilChanged().mapLatest { dates ->
                 withContext(Dispatchers.Default) { Streaks.calculate(dates) }
@@ -303,43 +303,77 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
             }
         }
 
-        // Load tracking state from SharedPreferences
-        val prefs = application.getSharedPreferences(PREFS_TRACKER, Context.MODE_PRIVATE)
-        val isTrackingRestore = prefs.getBoolean(KEY_IS_TRACKING, false)
-        if (isTrackingRestore) {
-            val startElapsed = prefs.getLong(KEY_START_ELAPSED, 0L)
-            val targetSec = prefs.getInt(KEY_TARGET_SEC, 0)
-            val note = prefs.getString(KEY_NOTE, "") ?: ""
-            val categoriesString = prefs.getString(KEY_CATEGORIES, "") ?: ""
-            val categoriesSet = if (categoriesString.isEmpty()) emptySet() else categoriesString.split(",").toSet()
-            val timerMinutes = prefs.getString(KEY_TIMER_MINUTES, "") ?: ""
+        // Sync active categories to Wear OS
+        viewModelScope.launch {
+            activeCategories.collect { catList ->
+                WearDataManager.syncCategories(application, catList)
+            }
+        }
 
-            _trackingStartedAt = startElapsed
-            _isTracking.value = true
-            timerTargetSec = targetSec
-            _restoredNote.value = note
-            _restoredCategories.value = categoriesSet
-            _restoredPhotoUri.value = prefs.getString(KEY_PHOTO_URI, null)
+        // Sync today summary (seconds + goal % + streak + day_key) to Wear OS
+        viewModelScope.launch {
+            combine(todayEntries, _todayDayStart, _currentStreak, goalProgressMap) { entries, dayStart, streak, progressMap ->
+                val dayEnd = Repository.getDayRange(dayStart).second
+                val totalSeconds = entries
+                    .filter { it.date in dayStart..dayEnd }
+                    .sumOf { it.effectiveDurationSeconds }
+                val avgPct = if (progressMap.isNotEmpty()) {
+                    (progressMap.values.map { it.progressRatio.coerceIn(0f, 1f) }.average() * 100).toInt()
+                } else 0
+                val dayKey = TimeUtils.periodKeyFor("DAILY", dayStart)
+                Triple(totalSeconds, avgPct, streak to dayKey)
+            }.distinctUntilChanged().collect { (totalSeconds, avgPct, pair) ->
+                WearDataManager.syncTodaySummary(application, totalSeconds, avgPct, pair.first, pair.second)
+            }
+        }
 
-            trackingJob = viewModelScope.launch {
-                while (true) {
-                    val secs = (SystemClock.elapsedRealtime() - _trackingStartedAt) / 1000
-                    if (timerTargetSec > 0 && secs >= timerTargetSec) {
-                        _elapsedSeconds.value = timerTargetSec.toLong()
-                        if (!_alarmTriggered.value) {
-                            _alarmTriggered.value = true
-                        }
-                        break
-                    }
-                    _elapsedSeconds.value = secs
-                    delay(1000)
+        // Auto-sync when group profile or network comes online
+        viewModelScope.launch {
+            userProfileState.collect { profile ->
+                if (!profile?.groupId.isNullOrBlank()) {
+                    syncManager.enqueueCloudSync()
+                    saveFcmTokenIfLoggedIn()
                 }
             }
+        }
+
+        viewModelScope.launch {
+            NetworkMonitor(application).isOnline.collect { online ->
+                if (online) {
+                    syncManager.enqueueCloudSync()
+                }
+            }
+        }
+
+        // Fetch initial GPS silently if already permitted & default enabled
+        viewModelScope.launch {
+            val prefs = prefsRepo.getPreferencesOnce()
+            if (prefs.gpsDefaultEnabled && LocationHelper.hasLocationPermission(application)) {
+                fetchCurrentLocation()
+            }
+        }
+    }
+
+    private data class GoalQueryContext(
+        val goals: List<Goal>,
+        val year: Int,
+        val month: Int,
+        val todayMs: Long
+    )
+
+    fun refreshTodayIfDayChanged() {
+        val current = Repository.getDayRange(System.currentTimeMillis()).first
+        if (_todayDayStart.value != current) {
+            _todayDayStart.value = current
+            syncManager.refreshWidgets()
         }
     }
 
     fun setSelectedDate(date: Long) {
         _selectedDate.value = date
+        val cal = Calendar.getInstance().apply { timeInMillis = date }
+        _currentYear.value = cal.get(Calendar.YEAR)
+        _currentMonth.value = cal.get(Calendar.MONTH) + 1
     }
 
     fun setCurrentMonth(year: Int, month: Int) {
@@ -347,6 +381,52 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
         _currentMonth.value = month
     }
 
+    // ─── Preferences ──────────────────────────────────────────────────────────
+    fun setThemeMode(mode: String) {
+        viewModelScope.launch { prefsRepo.setThemeMode(mode) }
+    }
+
+    fun completeOnboarding(reminderEnabled: Boolean, reminderHour: Int, reminderMinute: Int = 0) {
+        viewModelScope.launch {
+            prefsRepo.setReminder(reminderEnabled, reminderHour, reminderMinute)
+            prefsRepo.setOnboardingCompleted(true)
+            if (reminderEnabled) {
+                InactivityCheckWorker.scheduleNext(app, reminderHour, reminderMinute)
+            } else {
+                InactivityCheckWorker.cancel(app)
+            }
+        }
+    }
+
+    fun setGpsDefaultEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setGpsDefaultEnabled(enabled) }
+        if (enabled && LocationHelper.hasLocationPermission(app)) {
+            fetchCurrentLocation()
+        } else if (!enabled) {
+            _locationState.value = null
+        }
+    }
+
+    fun setShareLocationEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setShareLocationEnabled(enabled) }
+    }
+
+    fun setReminder(enabled: Boolean, hour: Int, minute: Int = 0) {
+        viewModelScope.launch {
+            prefsRepo.setReminder(enabled, hour, minute)
+            if (enabled) {
+                InactivityCheckWorker.scheduleNext(app, hour, minute)
+            } else {
+                InactivityCheckWorker.cancel(app)
+            }
+        }
+    }
+
+    fun setStreakProtectionEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setStreakProtectionEnabled(enabled) }
+    }
+
+    // ─── Entries ──────────────────────────────────────────────────────────────
     fun addEntry(
         category: String,
         minutes: Int,
@@ -359,62 +439,92 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
         latitude: Double? = null,
         longitude: Double? = null,
         locationName: String? = null,
-        skipAutoLocation: Boolean = false
+        skipAutoLocation: Boolean = false,
+        goalId: Long? = null,
+        planItemId: Long? = null,
+        durationSeconds: Int? = null
     ) {
         viewModelScope.launch {
-            val ctx = getApplication<Application>()
+            val prefs = prefsRepo.getPreferencesOnce()
             val resolvedLoc = if (latitude != null && longitude != null) {
                 LocationResult(latitude, longitude, locationName)
-            } else if (!skipAutoLocation && _isGpsDefaultEnabled.value && LocationHelper.hasLocationPermission(ctx)) {
-                _locationState.value ?: LocationHelper.getCurrentLocation(ctx)?.also {
+            } else if (!skipAutoLocation && prefs.gpsDefaultEnabled && LocationHelper.hasLocationPermission(app)) {
+                _locationState.value ?: LocationHelper.getCurrentLocation(app)?.also {
                     _locationState.value = it
                 }
-            } else {
-                null
-            }
+            } else null
 
-            val dayRange = Repository.getDayRange(if (startTime > 0) startTime else _selectedDate.value)
+            val resolvedSec = durationSeconds ?: (minutes.coerceAtLeast(0) * 60)
+            val resolvedMin = if (entryType == "DURATION") resolvedSec / 60 else 0
+            val baseDateMs = if (startTime > 0L) startTime else _selectedDate.value
+            val dayStart = Repository.getDayRange(baseDateMs).first
             val catInfo = repository.getCategoryByName(category)
             val displayName = catInfo?.displayName ?: category
+            val now = System.currentTimeMillis()
 
             val tempEntry = Entry(
-                date = dayRange.first,
+                date = dayStart,
                 category = category,
-                minutes = minutes,
+                minutes = resolvedMin,
+                durationSeconds = if (entryType == "DURATION") resolvedSec else 0,
                 note = note,
                 startTime = startTime,
                 endTime = endTime,
                 entryType = entryType,
-                count = count,
+                count = if (entryType == "COUNT") count else 0,
                 photoUri = photoUri,
                 latitude = resolvedLoc?.latitude,
                 longitude = resolvedLoc?.longitude,
-                locationName = resolvedLoc?.locationName
+                locationName = resolvedLoc?.locationName,
+                goalId = goalId,
+                planItemId = planItemId,
+                updatedAt = now
             )
 
-            val eventId = CalendarSyncManager.addEvent(getApplication(), tempEntry, displayName)
+            val eventId = CalendarSyncManager.addEvent(app, tempEntry, displayName)
             val finalEntry = tempEntry.copy(calendarEventId = eventId)
             val insertedId = repository.insertEntry(finalEntry)
-            syncEntryToCloud(finalEntry.copy(id = insertedId))
-
+            if (planItemId != null) {
+                planUseCase.markDone(planItemId, insertedId)
+            }
+            checkGoalAutoComplete(category, goalId, now)
+            syncManager.refreshWidgets()
+            syncManager.enqueueCloudSync()
         }
     }
 
-    fun deleteEntry(entry: Entry, deletePhotoFile: Boolean = true) {
+    fun quickIncrementGoalCount(goal: Goal, delta: Int = 1) {
+        addEntry(
+            category = goal.category,
+            minutes = 0,
+            durationSeconds = 0,
+            note = goal.displayTitle,
+            startTime = System.currentTimeMillis(),
+            endTime = System.currentTimeMillis(),
+            entryType = "COUNT",
+            count = delta.coerceAtLeast(1),
+            goalId = goal.id
+        )
+    }
+
+    fun deleteEntry(entry: Entry, deletePhotoFile: Boolean = false) {
         viewModelScope.launch {
             val profile = userProfileState.value
+            val currentUser = currentUserState.value
             db.withTransaction {
-                if (profile?.groupId != null && profile.uid == currentUserState.value?.uid) {
-                    db.entryDao().enqueue(PendingDelete(entry.syncId, entry.legacyId, profile.uid, profile.groupId))
+                if (!profile?.groupId.isNullOrBlank() && profile?.uid == currentUser?.uid) {
+                    db.entryDao().enqueue(PendingDelete(entry.syncId, entry.legacyId, profile!!.uid, profile.groupId!!))
                 }
+                planUseCase.resetByLinkedEntryId(entry.id)
                 repository.deleteEntry(entry)
             }
-            syncUnsyncedEntries()
+            syncManager.refreshWidgets()
+            syncManager.enqueueCloudSync()
             if (entry.calendarEventId != null) {
-                CalendarSyncManager.deleteEvent(getApplication(), entry.calendarEventId)
+                CalendarSyncManager.deleteEvent(app, entry.calendarEventId)
             }
             if (deletePhotoFile && !entry.photoUri.isNullOrEmpty()) {
-                val file = java.io.File(java.io.File(getApplication<Application>().filesDir, "photos"), entry.photoUri)
+                val file = File(File(app.filesDir, "photos"), entry.photoUri)
                 if (file.exists()) file.delete()
             }
         }
@@ -424,11 +534,23 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             val catInfo = repository.getCategoryByName(entry.category)
             val displayName = catInfo?.displayName ?: entry.category
-            val eventId = CalendarSyncManager.addEvent(getApplication(), entry, displayName)
-            val restored = entry.copy(id = 0, calendarEventId = eventId, isSynced = false,
-                syncId = java.util.UUID.randomUUID().toString(), legacyId = null)
-            val insertedId = repository.insertEntry(restored)
-            syncEntryToCloud(restored.copy(id = insertedId))
+            val eventId = CalendarSyncManager.addEvent(app, entry, displayName)
+            val restored = entry.copy(
+                id = 0L,
+                calendarEventId = eventId,
+                isSynced = false,
+                syncId = UUID.randomUUID().toString(),
+                legacyId = null,
+                updatedAt = System.currentTimeMillis()
+            )
+            db.withTransaction {
+                val insertedId = repository.insertEntry(restored)
+                if (entry.planItemId != null && planUseCase.getById(entry.planItemId) != null) {
+                    planUseCase.markDone(entry.planItemId, insertedId)
+                }
+            }
+            syncManager.refreshWidgets()
+            syncManager.enqueueCloudSync()
         }
     }
 
@@ -436,233 +558,316 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             val oldEntry = repository.getEntryById(entry.id)
             if (oldEntry != null && !oldEntry.photoUri.isNullOrEmpty() && oldEntry.photoUri != entry.photoUri) {
-                val file = java.io.File(java.io.File(getApplication<Application>().filesDir, "photos"), oldEntry.photoUri)
+                val file = File(File(app.filesDir, "photos"), oldEntry.photoUri)
                 if (file.exists()) file.delete()
             }
-
             val catInfo = repository.getCategoryByName(entry.category)
             val displayName = catInfo?.displayName ?: entry.category
 
             var newEventId = entry.calendarEventId
             if (entry.calendarEventId != null) {
-                val success = CalendarSyncManager.updateEvent(getApplication(), entry.calendarEventId, entry, displayName)
-                if (!success) {
-                    newEventId = CalendarSyncManager.addEvent(getApplication(), entry, displayName)
-                }
+                val ok = CalendarSyncManager.updateEvent(app, entry.calendarEventId, entry, displayName)
+                if (!ok) newEventId = CalendarSyncManager.addEvent(app, entry, displayName)
             } else {
-                newEventId = CalendarSyncManager.addEvent(getApplication(), entry, displayName)
+                newEventId = CalendarSyncManager.addEvent(app, entry, displayName)
             }
 
             val updatedLocal = entry.copy(
-                calendarEventId = newEventId, isSynced = false,
-                syncId = oldEntry?.syncId ?: entry.syncId, legacyId = oldEntry?.legacyId,
-                photoUrl = oldEntry?.takeIf { it.photoUri == entry.photoUri }?.photoUrl
+                calendarEventId = newEventId,
+                isSynced = false,
+                syncId = oldEntry?.syncId ?: entry.syncId,
+                legacyId = oldEntry?.legacyId,
+                photoUrl = oldEntry?.takeIf { it.photoUri == entry.photoUri }?.photoUrl,
+                updatedAt = System.currentTimeMillis()
             )
             repository.updateEntry(updatedLocal)
-            syncEntryToCloud(updatedLocal)
+            checkGoalAutoComplete(updatedLocal.category, updatedLocal.goalId, System.currentTimeMillis())
+            syncManager.refreshWidgets()
+            syncManager.enqueueCloudSync()
         }
     }
 
+    // ─── Goals ────────────────────────────────────────────────────────────────
     fun upsertGoal(goal: Goal) {
         viewModelScope.launch {
             repository.upsertGoal(goal)
+            syncManager.refreshWidgets()
+        }
+    }
+
+    fun saveGoalFromForm(
+        existing: Goal?,
+        category: String,
+        title: String,
+        periodType: String,
+        targetMinutes: Int,
+        targetCount: Int,
+        deadline: Long,
+        autoComplete: Boolean,
+        customStartDate: Long = 0L,
+        customEndDate: Long = 0L
+    ) {
+        viewModelScope.launch {
+            val ym = String.format("%04d-%02d", _currentYear.value, _currentMonth.value)
+            val goal = goalProgressUseCase.buildGoal(
+                existing = existing,
+                yearMonth = ym,
+                category = category,
+                title = title,
+                periodType = periodType,
+                targetMinutes = targetMinutes,
+                targetCount = targetCount,
+                deadline = deadline,
+                referenceDateMs = _selectedDate.value,
+                autoComplete = autoComplete,
+                customStartDate = customStartDate,
+                customEndDate = customEndDate
+            )
+            repository.upsertGoal(goal)
+            syncManager.refreshWidgets()
+        }
+    }
+
+    fun toggleGoalComplete(goal: Goal) {
+        viewModelScope.launch {
+            val nextDone = !goal.effectiveCompleted
+            repository.upsertGoal(
+                goal.copy(
+                    isCompleted = nextDone,
+                    status = if (nextDone) "COMPLETED" else "ACTIVE",
+                    completedAt = if (nextDone) System.currentTimeMillis() else null
+                )
+            )
+            syncManager.refreshWidgets()
+        }
+    }
+
+    fun archiveGoal(id: Long) {
+        viewModelScope.launch {
+            repository.archiveGoal(id)
+            syncManager.refreshWidgets()
         }
     }
 
     fun deleteGoal(id: Long) {
         viewModelScope.launch {
-            repository.deleteGoal(id)
+            db.withTransaction {
+                repository.deleteGoal(id)
+            }
+            syncManager.refreshWidgets()
         }
     }
 
-    fun startTracking(categories: Set<String>, categoryDisplays: String, note: String, timerMinutes: String, photoUri: String? = null) {
-        val now = SystemClock.elapsedRealtime()
-        val timerSec = timerMinutes.toIntOrNull() ?: 0
-        _trackingStartedAt = now
-        _elapsedSeconds.value = 0
-        _isTracking.value = true
-        _alarmTriggered.value = false
-        timerTargetSec = timerSec * 60
-
-        _restoredNote.value = note
-        _restoredCategories.value = categories
-        _restoredPhotoUri.value = photoUri
-
-        val prefs = getApplication<Application>().getSharedPreferences(PREFS_TRACKER, Context.MODE_PRIVATE)
-        prefs.edit().apply {
-            putBoolean(KEY_IS_TRACKING, true)
-            putLong(KEY_START_ELAPSED, now)
-            putInt(KEY_TARGET_SEC, timerTargetSec)
-            putString(KEY_TIMER_MINUTES, timerMinutes)
-            putString(KEY_NOTE, note)
-            putString(KEY_CATEGORIES, categories.joinToString(","))
-            putString(KEY_CATEGORY_DISPLAYS, categoryDisplays)
-            putString(KEY_PHOTO_URI, photoUri)
-        }.apply()
-
-        val ctx = getApplication<Application>()
-        val serviceIntent = Intent(ctx, com.planner.tracker.TrackerService::class.java).apply {
-            action = com.planner.tracker.TrackerService.ACTION_START
-            putExtra(com.planner.tracker.TrackerService.EXTRA_NOTE, note)
-            putExtra(com.planner.tracker.TrackerService.EXTRA_CATEGORIES, categories.joinToString(","))
-            putExtra(com.planner.tracker.TrackerService.EXTRA_CATEGORY_DISPLAYS, categoryDisplays)
-            putExtra(com.planner.tracker.TrackerService.EXTRA_TIMER_MINUTES, timerMinutes)
+    private suspend fun checkGoalAutoComplete(category: String, goalId: Long?, now: Long) {
+        val activeGoals = repository.getActiveGoalsOnce()
+        val targets = activeGoals.filter { g ->
+            g.id == goalId || (goalId == null && g.category == category)
         }
-        try {
-            ctx.startForegroundService(serviceIntent)
-        } catch (e: Exception) {
-            ctx.startService(serviceIntent)
-        }
-
-        WearDataManager.syncTrackingState(
-            context = ctx,
-            isTracking = true,
-            startElapsed = now,
-            targetSec = timerTargetSec,
-            note = note,
-            categories = categories,
-            categoryDisplays = categoryDisplays,
-            photoUri = photoUri
-        )
-
-        trackingJob?.cancel()
-        trackingJob = viewModelScope.launch {
-            while (true) {
-                val secs = (SystemClock.elapsedRealtime() - _trackingStartedAt) / 1000
-                if (timerTargetSec > 0 && secs >= timerTargetSec) {
-                    _elapsedSeconds.value = timerTargetSec.toLong()
-                    if (!_alarmTriggered.value) {
-                        _alarmTriggered.value = true
-                    }
-                    break
-                }
-                _elapsedSeconds.value = secs
-                delay(1000)
+        if (targets.isEmpty()) return
+        val cal = Calendar.getInstance().apply { timeInMillis = now }
+        val y = cal.get(Calendar.YEAR)
+        val m = cal.get(Calendar.MONTH) + 1
+        for (goal in targets) {
+            val (rStart, rEnd) = goalProgressUseCase.resolveRange(goal, now, y, m)
+            val entries = repository.getEntriesBetweenOnce(rStart, rEnd)
+            val progress = goalProgressUseCase.calculateProgress(goal, entries, now, y, m)
+            if (goalProgressUseCase.shouldAutoComplete(goal, progress)) {
+                repository.upsertGoal(
+                    goal.copy(
+                        isCompleted = true,
+                        status = "COMPLETED",
+                        completedAt = now
+                    )
+                )
+                val label = goal.displayTitle.ifBlank { goal.category }
+                _celebrationMessage.tryEmit("🎉 목표 달성! '$label' 완료했어요!")
             }
         }
     }
 
-    fun stopTrackingAndSave(
+    // ─── Plan Items ───────────────────────────────────────────────────────────
+    fun addPlanItem(
+        dateMs: Long = _todayDayStart.value,
+        category: String,
+        title: String,
+        plannedMinutes: Int,
+        plannedCount: Int = 0,
+        goalId: Long? = null,
+        scheduledStartTime: Long? = null,
+        scheduledEndTime: Long? = null
+    ) {
+        viewModelScope.launch {
+            planUseCase.addPlanItem(
+                dateMs = dateMs,
+                category = category,
+                title = title,
+                plannedMinutes = plannedMinutes,
+                plannedCount = plannedCount,
+                goalId = goalId,
+                scheduledStartTime = scheduledStartTime,
+                scheduledEndTime = scheduledEndTime
+            )
+        }
+    }
+
+    fun addGoalToTodayPlan(goal: Goal) {
+        viewModelScope.launch {
+            val catDisplay = repository.getCategoryByName(goal.category)?.displayName ?: goal.category
+            planUseCase.addFromGoal(goal, _todayDayStart.value, catDisplay)
+            _celebrationMessage.tryEmit("오늘 계획에 '${goal.displayTitle.ifBlank { catDisplay }}' 추가됨")
+        }
+    }
+
+    fun carryOverPlanItem(item: PlanItem) {
+        viewModelScope.launch {
+            planUseCase.carryOverToDate(item, _todayDayStart.value)
+        }
+    }
+
+    fun togglePlanDone(item: PlanItem) {
+        viewModelScope.launch {
+            planUseCase.toggleDoneManual(item)
+        }
+    }
+
+    fun skipPlanItem(item: PlanItem) {
+        viewModelScope.launch {
+            planUseCase.skipItem(item)
+        }
+    }
+
+    fun deletePlanItem(id: Long) {
+        viewModelScope.launch {
+            planUseCase.deleteItem(id)
+        }
+    }
+
+    // ─── Reflections ──────────────────────────────────────────────────────────
+    fun saveReflection(
+        periodType: String,
+        periodKey: String,
+        rating: Int,
+        wins: String,
+        blockers: String,
+        nextAction: String
+    ) {
+        viewModelScope.launch {
+            insightsUseCase.saveReflection(periodType, periodKey, rating, wins, blockers, nextAction)
+            _celebrationMessage.tryEmit("회고가 저장되었습니다.")
+        }
+    }
+
+    // ─── Tracking (Timer with Pause/Resume + <60s handling) ──────────────────
+    fun startTracking(
         categories: Set<String>,
+        categoryDisplays: String,
         note: String,
+        timerMinutes: String,
+        photoUri: String? = null,
+        goalId: Long? = null,
+        planItemId: Long? = null
+    ) {
+        trackingManager.start(categories, categoryDisplays, note, timerMinutes, photoUri, goalId, planItemId)
+        syncManager.refreshWidgets()
+    }
+
+    fun pauseTracking() {
+        trackingManager.pause()
+        syncManager.refreshWidgets()
+    }
+
+    fun resumeTracking() {
+        trackingManager.resume()
+        syncManager.refreshWidgets()
+    }
+
+    fun stopAndSaveTimer(
+        saveUnder60Seconds: Boolean = true,
+        padToOneMinute: Boolean = false,
+        overrideCategories: Set<String>? = null,
+        overrideNote: String? = null,
         photoUri: String? = null,
         latitude: Double? = null,
         longitude: Double? = null,
         locationName: String? = null,
         skipAutoLocation: Boolean = false
-    ): Pair<Long, Long>? {
-        trackingJob?.cancel()
-        trackingJob = null
-        val ctx = getApplication<Application>()
-        val stopIntent = Intent(ctx, com.planner.tracker.TrackerService::class.java).apply {
-            action = com.planner.tracker.TrackerService.ACTION_STOP
+    ) {
+        val snapshot = trackingManager.snapshotStop()
+        val rawSec = snapshot.accumulatedSeconds.toInt().coerceAtLeast(0)
+        val cats = overrideCategories ?: snapshot.categories
+        val note = overrideNote ?: snapshot.note
+        val finalPhoto = photoUri ?: snapshot.photoUri
+
+        trackingManager.finishAndClear()
+        syncManager.refreshWidgets()
+
+        val savedSec = when {
+            rawSec <= 0 -> 0
+            rawSec < 60 && padToOneMinute -> 60
+            rawSec < 60 && !saveUnder60Seconds -> 0
+            else -> rawSec
         }
-        ctx.startService(stopIntent)
+        if (savedSec <= 0 || cats.isEmpty()) return
 
         val now = System.currentTimeMillis()
-        val startWallClock = now - (SystemClock.elapsedRealtime() - _trackingStartedAt)
-        val actualSeconds = (SystemClock.elapsedRealtime() - _trackingStartedAt) / 1000
-        val savedSeconds = if (timerTargetSec > 0) minOf(actualSeconds, timerTargetSec.toLong()) else actualSeconds
-        val minutes = (savedSeconds / 60).toInt()
-        val endTimeValue = if (timerTargetSec > 0 && actualSeconds > timerTargetSec) startWallClock + timerTargetSec * 1000L else now
-        _isTracking.value = false
-        _alarmTriggered.value = false
-        clearTrackingPrefs()
+        val startWall = if (snapshot.startedWallClock > 0L) snapshot.startedWallClock else (now - rawSec * 1000L)
+        val endWall = startWall + savedSec * 1000L
 
-        WearDataManager.syncTrackingState(
-            context = ctx,
-            isTracking = false,
-            startElapsed = 0L,
-            targetSec = 0,
-            note = "",
-            categories = emptySet(),
-            categoryDisplays = "",
-            photoUri = null
-        )
-
-        if (minutes > 0 && categories.isNotEmpty()) {
-            val dayRange = Repository.getDayRange(startWallClock)
-            val cachedLoc = _locationState.value
-            viewModelScope.launch {
-                val resolvedLoc = if (latitude != null && longitude != null) {
-                    LocationResult(latitude, longitude, locationName)
-                } else if (!skipAutoLocation && _isGpsDefaultEnabled.value && LocationHelper.hasLocationPermission(ctx)) {
-                    cachedLoc ?: LocationHelper.getCurrentLocation(ctx)?.also {
-                        _locationState.value = it
-                    }
-                } else {
-                    null
+        viewModelScope.launch {
+            val prefs = prefsRepo.getPreferencesOnce()
+            val resolvedLoc = if (latitude != null && longitude != null) {
+                LocationResult(latitude, longitude, locationName)
+            } else if (!skipAutoLocation && prefs.gpsDefaultEnabled && LocationHelper.hasLocationPermission(app)) {
+                _locationState.value ?: LocationHelper.getCurrentLocation(app)?.also {
+                    _locationState.value = it
                 }
+            } else null
 
-                categories.forEach { category ->
-                    val catInfo = repository.getCategoryByName(category)
-                    val displayName = catInfo?.displayName ?: category
-
-                    val tempEntry = Entry(
-                        date = dayRange.first,
-                        category = category,
-                        minutes = minutes,
-                        note = note,
-                        startTime = startWallClock,
-                        endTime = endTimeValue,
-                        photoUri = photoUri,
-                        latitude = resolvedLoc?.latitude,
-                        longitude = resolvedLoc?.longitude,
-                        locationName = resolvedLoc?.locationName
-                    )
-
-                    val eventId = CalendarSyncManager.addEvent(getApplication(), tempEntry, displayName)
-                    val finalEntry = tempEntry.copy(calendarEventId = eventId)
-                    val insertedId = repository.insertEntry(finalEntry)
-                    syncEntryToCloud(finalEntry.copy(id = insertedId))
+            val dayStart = Repository.getDayRange(startWall).first
+            cats.forEach { category ->
+                val displayName = repository.getCategoryByName(category)?.displayName ?: category
+                val tempEntry = Entry(
+                    date = dayStart,
+                    category = category,
+                    minutes = savedSec / 60,
+                    durationSeconds = savedSec,
+                    note = note,
+                    startTime = startWall,
+                    endTime = endWall,
+                    entryType = "DURATION",
+                    photoUri = finalPhoto,
+                    goalId = snapshot.goalId,
+                    planItemId = snapshot.planItemId,
+                    latitude = resolvedLoc?.latitude,
+                    longitude = resolvedLoc?.longitude,
+                    locationName = resolvedLoc?.locationName,
+                    updatedAt = now
+                )
+                val eventId = CalendarSyncManager.addEvent(app, tempEntry, displayName)
+                val insertedId = repository.insertEntry(tempEntry.copy(calendarEventId = eventId))
+                if (snapshot.planItemId != null) {
+                    planUseCase.markDone(snapshot.planItemId, insertedId)
                 }
+                checkGoalAutoComplete(category, snapshot.goalId, now)
             }
-            return Pair(startWallClock, endTimeValue)
+            syncManager.refreshWidgets()
+            syncManager.enqueueCloudSync()
         }
-        return null
     }
 
     fun cancelTracking() {
-        trackingJob?.cancel()
-        trackingJob = null
-        val ctx = getApplication<Application>()
-        val stopIntent = Intent(ctx, com.planner.tracker.TrackerService::class.java).apply {
-            action = com.planner.tracker.TrackerService.ACTION_STOP
-        }
-        ctx.startService(stopIntent)
-        _isTracking.value = false
-        _alarmTriggered.value = false
-        clearTrackingPrefs()
-
-        WearDataManager.syncTrackingState(
-            context = ctx,
-            isTracking = false,
-            startElapsed = 0L,
-            targetSec = 0,
-            note = "",
-            categories = emptySet(),
-            categoryDisplays = "",
-            photoUri = null
-        )
+        trackingManager.finishAndClear()
+        syncManager.refreshWidgets()
     }
 
-    // ─── 위치 가져오기 ────────────────────────────────────────────────────────
-    fun setGpsDefaultEnabled(enabled: Boolean) {
-        _isGpsDefaultEnabled.value = enabled
-        getApplication<Application>()
-            .getSharedPreferences(PREFS_GPS, Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean(KEY_GPS_DEFAULT_ENABLED, enabled)
-            .apply()
-        if (enabled) {
-            if (LocationHelper.hasLocationPermission(getApplication())) {
-                fetchCurrentLocation()
-            }
-        } else {
-            _locationState.value = null
-        }
-    }
+    fun updateTrackingNote(note: String) = trackingManager.updateNote(note)
 
+    fun updateTrackingCategories(categories: Set<String>, categoryDisplays: String) =
+        trackingManager.updateCategories(categories, categoryDisplays)
+
+    fun clearAlarmTriggered() = trackingManager.clearAlarm()
+
+    // ─── Location ─────────────────────────────────────────────────────────────
     fun setPresetLocation(latitude: Double, longitude: Double, locationName: String?) {
         _locationState.value = LocationResult(latitude, longitude, locationName)
     }
@@ -670,16 +875,17 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
     fun fetchCurrentLocation() {
         viewModelScope.launch {
             _isFetchingLocation.value = true
-            val ctx = getApplication<Application>()
-            val result = LocationHelper.getCurrentLocation(ctx)
-            _locationState.value = result
+            _locationState.value = LocationHelper.getCurrentLocation(app)
             _isFetchingLocation.value = false
         }
     }
 
     fun fetchCurrentLocationIfDefault() {
-        if (_isGpsDefaultEnabled.value && LocationHelper.hasLocationPermission(getApplication())) {
-            fetchCurrentLocation()
+        viewModelScope.launch {
+            val prefs = prefsRepo.getPreferencesOnce()
+            if (prefs.gpsDefaultEnabled && LocationHelper.hasLocationPermission(app)) {
+                fetchCurrentLocation()
+            }
         }
     }
 
@@ -687,96 +893,51 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
         _locationState.value = null
     }
 
-    fun updateTrackingNote(note: String) {
-        _restoredNote.value = note
-        val ctx = getApplication<Application>()
-        val prefs = ctx.getSharedPreferences(PREFS_TRACKER, Context.MODE_PRIVATE)
-        prefs.edit().putString(KEY_NOTE, note).apply()
-        val intent = Intent(ctx, com.planner.tracker.TrackerService::class.java).apply {
-            action = com.planner.tracker.TrackerService.ACTION_UPDATE_NOTE
-            putExtra(com.planner.tracker.TrackerService.EXTRA_NOTE, note)
-        }
-        ctx.startService(intent)
-
-        val isTracking = prefs.getBoolean(KEY_IS_TRACKING, false)
-        val startElapsed = prefs.getLong(KEY_START_ELAPSED, 0L)
-        val targetSec = prefs.getInt(KEY_TARGET_SEC, 0)
-        val categoriesString = prefs.getString(KEY_CATEGORIES, "") ?: ""
-        val categoriesSet = if (categoriesString.isEmpty()) emptySet() else categoriesString.split(",").toSet()
-        val categoryDisplays = prefs.getString(KEY_CATEGORY_DISPLAYS, "") ?: ""
-        val photoUri = prefs.getString(KEY_PHOTO_URI, null)
-
-        WearDataManager.syncTrackingState(
-            context = ctx,
-            isTracking = isTracking,
-            startElapsed = startElapsed,
-            targetSec = targetSec,
-            note = note,
-            categories = categoriesSet,
-            categoryDisplays = categoryDisplays,
-            photoUri = photoUri
-        )
-    }
-
-    fun updateTrackingCategories(categories: Set<String>, categoryDisplays: String) {
-        _restoredCategories.value = categories
-        val ctx = getApplication<Application>()
-        val intent = Intent(ctx, com.planner.tracker.TrackerService::class.java).apply {
-            action = com.planner.tracker.TrackerService.ACTION_UPDATE_CATEGORIES
-            putExtra(com.planner.tracker.TrackerService.EXTRA_CATEGORIES, categories.joinToString(","))
-            putExtra(com.planner.tracker.TrackerService.EXTRA_CATEGORY_DISPLAYS, categoryDisplays)
-        }
-        ctx.startService(intent)
-
-        val prefs = ctx.getSharedPreferences(PREFS_TRACKER, Context.MODE_PRIVATE)
-        val isTracking = prefs.getBoolean(KEY_IS_TRACKING, false)
-        val startElapsed = prefs.getLong(KEY_START_ELAPSED, 0L)
-        val targetSec = prefs.getInt(KEY_TARGET_SEC, 0)
-        val note = prefs.getString(KEY_NOTE, "") ?: ""
-        val photoUri = prefs.getString(KEY_PHOTO_URI, null)
-
-        WearDataManager.syncTrackingState(
-            context = ctx,
-            isTracking = isTracking,
-            startElapsed = startElapsed,
-            targetSec = targetSec,
-            note = note,
-            categories = categories,
-            categoryDisplays = categoryDisplays,
-            photoUri = photoUri
-        )
-    }
-
-    private fun clearTrackingPrefs() {
-        val prefs = getApplication<Application>().getSharedPreferences(PREFS_TRACKER, Context.MODE_PRIVATE)
-        prefs.edit().clear().apply()
-        _restoredNote.value = ""
-        _restoredCategories.value = emptySet()
-        _restoredPhotoUri.value = null
-    }
-
+    // ─── Categories ───────────────────────────────────────────────────────────
     fun addCategory(name: String, displayName: String, colorHex: String, entryType: String = "DURATION") {
         viewModelScope.launch {
-            repository.upsertCategory(CategoryEntity(name = name, displayName = displayName, colorHex = colorHex, entryType = entryType))
+            val nextOrder = (categories.value.maxOfOrNull { it.sortOrder } ?: 0) + 1
+            repository.upsertCategory(
+                CategoryEntity(
+                    name = name,
+                    displayName = displayName,
+                    colorHex = colorHex,
+                    entryType = entryType,
+                    sortOrder = nextOrder,
+                    isArchived = false
+                )
+            )
         }
     }
 
-    fun updateCategory(name: String, displayName: String, colorHex: String, entryType: String = "DURATION") {
+    fun updateCategory(category: CategoryEntity) {
+        viewModelScope.launch { repository.upsertCategory(category) }
+    }
+
+    fun archiveCategory(name: String) {
+        viewModelScope.launch { repository.deleteCategory(name) }
+    }
+
+    fun unarchiveCategory(name: String) {
+        viewModelScope.launch { repository.unarchiveCategory(name) }
+    }
+
+    fun moveCategoryOrder(category: CategoryEntity, direction: Int) {
         viewModelScope.launch {
-            repository.upsertCategory(CategoryEntity(name = name, displayName = displayName, colorHex = colorHex, entryType = entryType))
+            val list = activeCategories.value.toMutableList()
+            val idx = list.indexOfFirst { it.name == category.name }
+            val targetIdx = idx + direction
+            if (idx < 0 || targetIdx !in list.indices) return@launch
+            val swapped = list[targetIdx]
+            list[targetIdx] = list[idx]
+            list[idx] = swapped
+            list.forEachIndexed { i, item ->
+                repository.upsertCategory(item.copy(sortOrder = i))
+            }
         }
     }
 
-    fun deleteCategory(name: String) {
-        viewModelScope.launch {
-            repository.deleteCategory(name)
-        }
-    }
-
-    fun clearAlarmTriggered() {
-        _alarmTriggered.value = false
-    }
-
+    // ─── Templates ────────────────────────────────────────────────────────────
     fun addTemplate(
         name: String,
         category: String,
@@ -784,9 +945,13 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
         durationMinutes: Int,
         entryType: String = "DURATION",
         defaultCount: Int = 1,
-        locationName: String? = null
+        locationName: String? = null,
+        latitude: Double? = null,
+        longitude: Double? = null,
+        goalId: Long? = null
     ) {
         viewModelScope.launch {
+            val nextOrder = (templates.value.maxOfOrNull { it.sortOrder } ?: 0) + 1
             templateDao.insert(
                 Template(
                     name = name,
@@ -795,58 +960,39 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
                     durationMinutes = durationMinutes,
                     entryType = entryType,
                     defaultCount = defaultCount,
-                    locationName = locationName?.takeIf { it.isNotBlank() }
+                    locationName = locationName?.takeIf { it.isNotBlank() },
+                    latitude = latitude,
+                    longitude = longitude,
+                    goalId = goalId,
+                    sortOrder = nextOrder
                 )
             )
         }
     }
 
+    fun updateTemplate(template: Template) {
+        viewModelScope.launch { templateDao.update(template) }
+    }
+
     fun deleteTemplate(template: Template) {
-        viewModelScope.launch {
-            templateDao.delete(template)
-        }
+        viewModelScope.launch { templateDao.delete(template) }
     }
 
     fun useTemplate(template: Template) {
-        viewModelScope.launch {
-            templateDao.incrementUsage(template.id)
-        }
+        viewModelScope.launch { templateDao.incrementUsage(template.id) }
     }
 
-    fun checkAndNotifyGoalReminder() {
-        val ctx = getApplication<Application>()
-        val prefs = ctx.getSharedPreferences(PREFS_GOAL_REMINDER, Context.MODE_PRIVATE)
-        // DAY_OF_YEAR 단독 사용 시 연도가 달라도 같은 값 → "YYYY-DDD" 조합으로 고유화
-        val cal = Calendar.getInstance()
-        val todayKey = "${cal.get(Calendar.YEAR)}-${cal.get(Calendar.DAY_OF_YEAR)}"
-        val lastNotifiedKey = prefs.getString(KEY_LAST_NOTIFIED_KEY, "") ?: ""
-        if (todayKey == lastNotifiedKey) return
-
-        viewModelScope.launch {
-            val goals = repository.getAllGoals().firstOrNull() ?: return@launch
-            val stats = monthlyStats.value
-            val statMap = stats.associate { it.category to it.totalMinutes }
-            val incomplete = goals.filter { !it.isCompleted && it.targetMinutes > 0 && (statMap[it.category] ?: 0) < it.targetMinutes }
-            if (incomplete.isEmpty()) return@launch
-
-            val notifManager = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            val channelId = "goal_reminder"
-            val channel = NotificationChannel(channelId, "목표 리마인더", NotificationManager.IMPORTANCE_DEFAULT).apply {
-                description = "달성하지 못한 목표를 알려줍니다"
+    // ─── Social / Cloud ───────────────────────────────────────────────────────
+    fun saveFcmTokenIfLoggedIn() {
+        val uid = CloudService.auth.currentUser?.uid ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val token = FirebaseMessaging.getInstance().token.await()
+                if (!token.isNullOrBlank()) {
+                    CloudService.saveFcmToken(uid, token)
+                }
+            } catch (_: Exception) {
             }
-            notifManager.createNotificationChannel(channel)
-
-            val summary = incomplete.joinToString(", ") { it.category }
-            val notification = NotificationCompat.Builder(ctx, channelId)
-                .setSmallIcon(android.R.drawable.ic_dialog_alert)
-                .setContentTitle("목표 알림")
-                .setContentText("${incomplete.size}개의 목표를 달성하지 못했습니다: $summary")
-                .setStyle(NotificationCompat.BigTextStyle().bigText("${incomplete.size}개의 목표가 아직 달성되지 않았습니다.\n\n목표: $summary\n\n오늘 기록을 추가해보세요!"))
-                .setAutoCancel(true)
-                .build()
-
-            notifManager.notify(1001, notification)
-            prefs.edit().putString(KEY_LAST_NOTIFIED_KEY, todayKey).apply()
         }
     }
 
@@ -854,6 +1000,7 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             val result = CloudService.registerUser(email, password, displayName)
             if (result.isSuccess) {
+                saveFcmTokenIfLoggedIn()
                 onResult(true, "회원가입 성공")
             } else {
                 onResult(false, result.exceptionOrNull()?.message ?: "회원가입 실패")
@@ -865,6 +1012,7 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             val result = CloudService.loginUser(email, password)
             if (result.isSuccess) {
+                saveFcmTokenIfLoggedIn()
                 onResult(true, "로그인 성공")
             } else {
                 onResult(false, result.exceptionOrNull()?.message ?: "로그인 실패")
@@ -877,127 +1025,84 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun createGroup(name: String, onResult: (Boolean, String) -> Unit) {
-        val user = currentUserState.value
-        if (user == null) {
-            onResult(false, "로그인이 필요합니다.")
-            return
-        }
+        val user = currentUserState.value ?: return onResult(false, "로그인이 필요합니다.")
         viewModelScope.launch {
             val result = CloudService.createGroup(name, user.uid)
-            if (result.isSuccess) {
-                onResult(true, result.getOrThrow())
-            } else {
-                onResult(false, result.exceptionOrNull()?.message ?: "그룹 생성 실패")
-            }
+            if (result.isSuccess) onResult(true, result.getOrThrow())
+            else onResult(false, result.exceptionOrNull()?.message ?: "그룹 생성 실패")
         }
     }
 
     fun joinGroup(code: String, onResult: (Boolean, String) -> Unit) {
-        val user = currentUserState.value
-        if (user == null) {
-            onResult(false, "로그인이 필요합니다.")
-            return
-        }
+        val user = currentUserState.value ?: return onResult(false, "로그인이 필요합니다.")
         viewModelScope.launch {
             val result = CloudService.joinGroup(code, user.uid)
-            if (result.isSuccess) {
-                onResult(true, result.getOrThrow())
-            } else {
-                onResult(false, result.exceptionOrNull()?.message ?: "그룹 가입 실패")
-            }
+            if (result.isSuccess) onResult(true, result.getOrThrow())
+            else onResult(false, result.exceptionOrNull()?.message ?: "그룹 가입 실패")
         }
     }
 
     fun leaveGroup(code: String, onResult: (Boolean, String) -> Unit) {
-        val user = currentUserState.value
-        if (user == null) {
-            onResult(false, "로그인이 필요합니다.")
-            return
-        }
+        val user = currentUserState.value ?: return onResult(false, "로그인이 필요합니다.")
         viewModelScope.launch {
             val result = CloudService.leaveGroup(user.uid, code)
-            if (result.isSuccess) {
-                onResult(true, "그룹 탈퇴 성공")
-            } else {
-                onResult(false, result.exceptionOrNull()?.message ?: "그룹 탈퇴 실패")
-            }
+            if (result.isSuccess) onResult(true, "그룹 탈퇴 성공")
+            else onResult(false, result.exceptionOrNull()?.message ?: "그룹 탈퇴 실패")
         }
     }
 
-    private fun syncEntryToCloud(entry: Entry) = scheduleSync(entry.id)
+    fun syncUnsyncedEntries() {
+        syncManager.enqueueCloudSync()
+    }
 
-    fun syncUnsyncedEntries() = scheduleSync(null)
-
-    private fun scheduleSync(id: Long?) {
-        val user = currentUserState.value ?: return
-        val profile = userProfileState.value ?: return
-        val group = profile.groupId ?: return
-        if (profile.uid != user.uid) return
+    fun publishGoalToGroup(goal: Goal, onResult: (Boolean, String) -> Unit = { _, _ -> }) {
+        val user = currentUserState.value ?: return onResult(false, "로그인이 필요합니다.")
+        val profile = userProfileState.value ?: return onResult(false, "프로필을 불러오는 중입니다.")
+        val groupId = profile.groupId?.takeIf { it.isNotBlank() } ?: return onResult(false, "그룹에 먼저 참여하세요.")
+        val progress = goalProgressMap.value[goal.id]
+        val now = System.currentTimeMillis()
+        val shared = CloudService.SharedGoal(
+            id = "${user.uid}_${goal.id}",
+            userId = user.uid,
+            userName = profile.displayName.ifBlank { "멤버" },
+            title = goal.displayTitle.ifBlank { goal.category }.take(120),
+            category = goal.category.take(100),
+            periodType = goal.periodType,
+            periodKey = goal.periodKey.ifBlank { goal.yearMonth },
+            startDate = goal.startDate,
+            endDate = goal.endDate,
+            targetType = goal.effectiveTargetType,
+            targetMinutes = goal.targetMinutes,
+            targetCount = goal.targetCount,
+            currentMinutes = progress?.currentMinutes ?: 0,
+            currentCount = progress?.currentCount ?: 0,
+            progressRatio = (progress?.progressRatio ?: 0f).toDouble().coerceIn(0.0, 1000.0),
+            status = goal.status,
+            createdAt = if (goal.createdAt > 0L) goal.createdAt else now,
+            updatedAt = now
+        )
         viewModelScope.launch {
-            syncMutex.withLock {
-                suspend fun attempt(block: suspend () -> Unit): Boolean {
-                    return try {
-                        block()
-                        true
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        android.util.Log.w("Planner", "Sync pending", e)
-                        false
-                    }
-                }
-                fun active() = CloudService.auth.currentUser?.uid == user.uid &&
-                    userProfileState.value?.groupId == group
-                var failed = false
-                val dao = db.entryDao()
-                for (item in dao.pending(user.uid, group)) {
-                    if (!active()) return@withLock
-                    val stub = Entry(date = 0, category = "", syncId = item.syncId, legacyId = item.legacyId)
-                    if (!attempt {
-                        CloudService.writeEntry(group, user.uid, "", stub, delete = true)
-                        dao.complete(item)
-                    }) failed = true
-                }
-                val ids = if (id == null) repository.getUnsyncedEntries().map { it.id } else listOf(id)
-                for (key in ids) {
-                    if (!active()) return@withLock
-                    val entry = dao.getEntryById(key) ?: continue
-                    if (entry.isSynced) continue
-                    if (!attempt {
-                        val fileName = entry.photoUri
-                        val ready = if (!fileName.isNullOrEmpty() && entry.photoUrl.isNullOrBlank()) {
-                            val file = java.io.File(getApplication<Application>().filesDir, "photos/$fileName")
-                            check(file.isFile) { "사진 파일이 없습니다." }
-                            val url = CloudService.uploadPhoto(group, Uri.fromFile(file), entry.syncId)
-                            entry.copy(photoUrl = url)
-                        } else entry
-                        if (!active() || dao.getEntryById(key) != entry) return@attempt
-                        CloudService.writeEntry(group, user.uid, profile.displayName.ifBlank { "멤버" }, ready)
-                        db.withTransaction {
-                            if (dao.getEntryById(key) == entry) dao.update(ready.copy(isSynced = true))
-                        }
-                    }) failed = true
-                }
-                if (failed) Toast.makeText(getApplication<Application>(),
-                    "일부 기록 동기화 실패. 사진과 네트워크를 확인하세요. 다시 연결하면 재시도합니다.",
-                    Toast.LENGTH_LONG).show()
-            }
+            val result = CloudService.publishGroupGoal(groupId, shared)
+            if (result.isSuccess) onResult(true, "그룹에 목표를 공유했습니다.")
+            else onResult(false, result.exceptionOrNull()?.message ?: "목표 공유 실패")
         }
     }
 
-    fun addReaction(entryId: String, emoji: String) {
-        val user = currentUserState.value ?: return
-        val profile = userProfileState.value ?: return
-        val groupId = profile.groupId ?: return
-
+    fun deleteGroupGoal(goalId: String) {
+        val groupId = userProfileState.value?.groupId?.takeIf { it.isNotBlank() } ?: return
         viewModelScope.launch {
-            CloudService.addReaction(
-                groupId = groupId,
-                entryId = entryId,
-                userId = user.uid,
-                emoji = emoji
-            ).onFailure {
-                Toast.makeText(getApplication<Application>(), "반응 등록 실패", Toast.LENGTH_SHORT).show()
+            CloudService.deleteGroupGoal(groupId, goalId)
+        }
+    }
+
+    fun toggleReaction(entry: CloudService.SharedEntry, emoji: String) {
+        val user = currentUserState.value ?: return
+        val groupId = userProfileState.value?.groupId?.takeIf { it.isNotBlank() } ?: return
+        val currentOwn = entry.reactions[user.uid]
+        val nextValue = if (currentOwn == emoji) "" else emoji
+        viewModelScope.launch {
+            CloudService.addReaction(groupId, entry.id, user.uid, nextValue).onFailure {
+                Toast.makeText(app, "반응 등록 실패", Toast.LENGTH_SHORT).show()
             }
         }
     }

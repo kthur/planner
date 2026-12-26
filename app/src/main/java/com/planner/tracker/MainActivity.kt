@@ -1,519 +1,621 @@
 package com.planner.tracker
 
-import android.net.Uri
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.os.Build
+import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.BarChart
-import androidx.compose.material.icons.filled.ChevronLeft
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.DarkMode
-import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Flag
-import androidx.compose.material.icons.filled.CalendarMonth
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Insights
+import androidx.compose.material.icons.filled.Today
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import androidx.navigation.navDeepLink
 import com.planner.tracker.data.Entry
-import androidx.compose.material.icons.filled.Groups
-import androidx.compose.material.icons.filled.Map
-import androidx.compose.material.icons.filled.TableChart
+import com.planner.tracker.ui.components.QuickRecordBottomSheet
+import com.planner.tracker.ui.components.RecordMode
 import com.planner.tracker.ui.screens.GoalsScreen
-import com.planner.tracker.ui.screens.MainScreen
-import com.planner.tracker.ui.screens.MapScreen
-import com.planner.tracker.ui.screens.StatsScreen
+import com.planner.tracker.ui.screens.InsightsScreen
+import com.planner.tracker.ui.screens.OnboardingScreen
+import com.planner.tracker.ui.screens.SettingsScreen
 import com.planner.tracker.ui.screens.ShareScreen
-import com.planner.tracker.ui.components.CategoryManageDialog
-import com.planner.tracker.ui.components.DatePickerDialogScreen
-import com.planner.tracker.ui.components.CalendarSettingsDialog
-import com.planner.tracker.ui.components.SettingsDialog
-import com.planner.tracker.ui.components.EntryEditDialog
-import com.planner.tracker.ui.components.EntryDeleteConfirmDialog
+import com.planner.tracker.ui.screens.TodayScreen
 import com.planner.tracker.ui.theme.Accent
 import com.planner.tracker.ui.theme.PlannerTheme
+import com.planner.tracker.viewmodel.ExportViewModel
 import com.planner.tracker.viewmodel.PlannerViewModel
-import java.text.SimpleDateFormat
+import kotlinx.coroutines.launch
 import java.util.Calendar
-import java.util.Date
-import java.util.Locale
+
+private data class BottomNavTab(
+    val route: String,
+    val label: String,
+    val icon: ImageVector
+)
+
+private val mainTabs = listOf(
+    BottomNavTab("today", "오늘", Icons.Default.Today),
+    BottomNavTab("goals", "목표", Icons.Default.Flag),
+    BottomNavTab("insights", "인사이트", Icons.Default.Insights),
+    BottomNavTab("social", "함께", Icons.Default.Groups)
+)
 
 class MainActivity : ComponentActivity() {
-    private var locationPermissionTrigger by mutableIntStateOf(0)
+    private lateinit var viewModel: PlannerViewModel
+    private lateinit var exportViewModel: ExportViewModel
 
-    private val startupPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) { permissions ->
-        val locationGranted = permissions[android.Manifest.permission.ACCESS_FINE_LOCATION] == true ||
-            permissions[android.Manifest.permission.ACCESS_COARSE_LOCATION] == true
-        if (locationGranted) {
-            locationPermissionTrigger++
+    private val exportJsonLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        uri ?: return@registerForActivityResult
+        exportViewModel.exportDataAsJson(uri) { msg ->
+            Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
         }
     }
+
+    private val importJsonLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri ?: return@registerForActivityResult
+        exportViewModel.importDataFromJson(uri) { msg ->
+            Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private val exportCsvLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+        uri ?: return@registerForActivityResult
+        exportViewModel.exportDataAsCsv(uri) { msg ->
+            Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private val pendingDeepLinkState = mutableStateOf<Intent?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
-
-        createNotificationChannels()
-        val permissionsToRequest = buildList {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                add(android.Manifest.permission.POST_NOTIFICATIONS)
-            }
-            add(android.Manifest.permission.READ_CALENDAR)
-            add(android.Manifest.permission.WRITE_CALENDAR)
-            add(android.Manifest.permission.ACCESS_FINE_LOCATION)
-            add(android.Manifest.permission.ACCESS_COARSE_LOCATION)
-        }.toTypedArray()
-        startupPermissionLauncher.launch(permissionsToRequest)
+        viewModel = ViewModelProvider(this)[PlannerViewModel::class.java]
+        exportViewModel = ViewModelProvider(this)[ExportViewModel::class.java]
+        pendingDeepLinkState.value = intent
 
         setContent {
-            var isDarkMode by rememberSaveable { mutableStateOf(true) }
-            PlannerTheme(darkTheme = isDarkMode) {
-                PlannerUI(
-                    isDarkMode = isDarkMode,
-                    onToggleDarkMode = { isDarkMode = !isDarkMode },
-                    locationPermissionTrigger = locationPermissionTrigger
-                )
-            }
-        }
-    }
-}
+            val prefs by viewModel.userPreferences.collectAsState()
+            val categories by viewModel.categories.collectAsState()
+            val activeCategories by viewModel.activeCategories.collectAsState()
+            val todayDayStart by viewModel.todayDayStart.collectAsState()
+            val selectedDate by viewModel.selectedDate.collectAsState()
+            val currentYear by viewModel.currentYear.collectAsState()
+            val currentMonth by viewModel.currentMonth.collectAsState()
+            val todayEntries by viewModel.todayEntries.collectAsState()
+            val entriesForSelectedDate by viewModel.entriesForSelectedDate.collectAsState()
+            val todayPlanItems by viewModel.todayPlanItems.collectAsState()
+            val selectedDayPlanItems by viewModel.selectedDayPlanItems.collectAsState()
+            val carryOverPlanItems by viewModel.carryOverPlanItems.collectAsState()
+            val suggestedGoals by viewModel.suggestedGoalsForToday.collectAsState()
+            val goals by viewModel.goals.collectAsState()
+            val allActiveGoals by viewModel.allActiveGoals.collectAsState()
+            val goalProgressMap by viewModel.goalProgressMap.collectAsState()
+            val templates by viewModel.templates.collectAsState()
+            val currentStreak by viewModel.currentStreak.collectAsState()
+            val timerState by viewModel.timerState.collectAsState()
+            val elapsedSeconds by viewModel.elapsedSeconds.collectAsState()
+            val locationState by viewModel.locationState.collectAsState()
+            val isFetchingLocation by viewModel.isFetchingLocation.collectAsState()
+            val gpsEntries by viewModel.gpsEntries.collectAsState()
+            val dailyStats by viewModel.dailyStats.collectAsState()
+            val weeklyStats by viewModel.weeklyStats.collectAsState()
+            val monthlyStats by viewModel.monthlyStats.collectAsState()
+            val weeklyDailyStats by viewModel.weeklyDailyStats.collectAsState()
+            val monthlyDailyStats by viewModel.monthlyDailyStats.collectAsState()
+            val hourlyStats by viewModel.hourlyStats.collectAsState()
+            val currentWeeklyReflection by viewModel.currentWeeklyReflection.collectAsState()
+            val currentMonthlyReflection by viewModel.currentMonthlyReflection.collectAsState()
+            val userProfile by viewModel.userProfileState.collectAsState()
 
-private fun ComponentActivity.createNotificationChannels() {
-    val timerChannel = NotificationChannel(
-        "timer_alarm",
-        "타이머 알림",
-        NotificationManager.IMPORTANCE_HIGH
-    ).apply {
-        enableVibration(true)
-        description = "타이머가 완료되면 알림"
-    }
-    val trackingChannel = NotificationChannel(
-        "tracking_channel",
-        "트래킹",
-        NotificationManager.IMPORTANCE_LOW
-    ).apply {
-        description = "실시간 측정 중일 때 상태 표시"
-    }
-    val manager = getSystemService(NotificationManager::class.java)
-    manager.createNotificationChannel(timerChannel)
-    manager.createNotificationChannel(trackingChannel)
-}
+            val navController = rememberNavController()
+            val snackbarHostState = remember { SnackbarHostState() }
+            val scope = rememberCoroutineScope()
 
-data class NavItem(val label: String, val icon: ImageVector)
+            var showQuickRecord by remember { mutableStateOf(false) }
+            var quickRecordMode by remember { mutableStateOf(RecordMode.TIMER) }
+            var quickRecordGoalId by remember { mutableStateOf<Long?>(null) }
+            var quickRecordCategory by remember { mutableStateOf<String?>(null) }
+            var focusedGoalId by remember { mutableStateOf<Long?>(null) }
+            var insightsInitialTab by remember { mutableStateOf(0) }
+            var focusedMapEntryId by remember { mutableStateOf<Long?>(null) }
 
-private val navItems = listOf(
-    NavItem("기록", Icons.Default.EditNote),
-    NavItem("통계", Icons.Default.BarChart),
-    NavItem("지도", Icons.Default.Map),
-    NavItem("목표", Icons.Default.Flag),
-    NavItem("공유", Icons.Default.Groups)
-)
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun PlannerUI(
-    isDarkMode: Boolean,
-    onToggleDarkMode: () -> Unit,
-    locationPermissionTrigger: Int = 0
-) {
-    val exports: com.planner.tracker.viewmodel.ExportViewModel = viewModel()
-    val viewModel: PlannerViewModel = viewModel()
-    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
-    var focusedMapEntryId by rememberSaveable { mutableStateOf<Long?>(null) }
-
-    val selectedDate by viewModel.selectedDate.collectAsState()
-    val entries by viewModel.entriesForSelectedDate.collectAsState()
-    val yearly by viewModel.currentYear.collectAsState()
-    val monthly by viewModel.currentMonth.collectAsState()
-    val stats by viewModel.monthlyStats.collectAsState()
-    val dailyStats by viewModel.dailyStats.collectAsState()
-    val weeklyStats by viewModel.weeklyStats.collectAsState()
-    val weeklyDailyStats by viewModel.weeklyDailyStats.collectAsState()
-    val goals by viewModel.goals.collectAsState()
-    val categoryProgress by viewModel.categoryProgress.collectAsState()
-    val monthlyDailyStats by viewModel.monthlyDailyStats.collectAsState()
-    val isTracking by viewModel.isTracking.collectAsState()
-    val elapsedSeconds by viewModel.elapsedSeconds.collectAsState()
-    val alarmTriggered by viewModel.alarmTriggered.collectAsState()
-    val restoredNote by viewModel.restoredNote.collectAsState()
-    val restoredCategories by viewModel.restoredCategories.collectAsState()
-    val restoredPhotoUri by viewModel.restoredPhotoUri.collectAsState()
-    val weeklyDailyCategoryStats by viewModel.weeklyDailyCategoryStats.collectAsState()
-    val monthlyDailyCategoryMap by viewModel.monthlyDailyCategoryMap.collectAsState()
-    val currentStreak by viewModel.currentStreak.collectAsState()
-    val longestStreak by viewModel.longestStreak.collectAsState()
-    val categories by viewModel.categories.collectAsState()
-    val templates by viewModel.templates.collectAsState()
-    val hourlyStats by viewModel.hourlyStats.collectAsState()
-    val isGpsDefaultEnabled by viewModel.isGpsDefaultEnabled.collectAsState()
-    val locationState by viewModel.locationState.collectAsState()
-    val isFetchingLocation by viewModel.isFetchingLocation.collectAsState()
-    val gpsEntries by viewModel.gpsEntries.collectAsState()
-    val ctx = LocalContext.current
-
-    LaunchedEffect(locationPermissionTrigger) {
-        if (locationPermissionTrigger > 0) {
-            viewModel.fetchCurrentLocationIfDefault()
-        }
-    }
-
-    val exportLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/json")
-    ) { uri: Uri? ->
-        if (uri != null) {
-            exports.exportDataAsJson(uri) { msg ->
-                Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
-            }
-        }
-    }
-
-    val csvExportLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("text/csv")
-    ) { uri: Uri? ->
-        if (uri != null) {
-            exports.exportDataAsCsv(uri) { msg ->
-                Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
-            }
-        }
-    }
-
-    val importLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
-        if (uri != null) {
-            exports.importDataFromJson(uri) { msg ->
-                Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
-            }
-        }
-    }
-
-    var showDatePicker by rememberSaveable { mutableStateOf(false) }
-    var showCategoryManageDialog by rememberSaveable { mutableStateOf(false) }
-    var showCalendarSettingsDialog by rememberSaveable { mutableStateOf(false) }
-    var showSettingsDialog by rememberSaveable { mutableStateOf(false) }
-    val settingsPrefs = remember { ctx.getSharedPreferences("planner_settings", android.content.Context.MODE_PRIVATE) }
-    var reminderEnabled by remember { mutableStateOf(settingsPrefs.getBoolean("inactivity_reminder_enabled", true)) }
-    var reminderHour by remember { mutableIntStateOf(settingsPrefs.getInt("inactivity_reminder_hour", 18)) }
-
-    var selectedStatsEntry by remember { mutableStateOf<Entry?>(null) }
-    var showStatsEditDialog by remember { mutableStateOf(false) }
-    var showStatsDeleteConfirm by remember { mutableStateOf(false) }
-
-    if (showSettingsDialog) {
-        SettingsDialog(
-            isDarkMode = isDarkMode,
-            onToggleDarkMode = onToggleDarkMode,
-            autoLocationEnabled = isGpsDefaultEnabled,
-            onToggleAutoLocation = { enabled -> viewModel.setGpsDefaultEnabled(enabled) },
-            reminderEnabled = reminderEnabled,
-            onToggleReminder = { enabled ->
-                reminderEnabled = enabled
-                settingsPrefs.edit().putBoolean("inactivity_reminder_enabled", enabled).apply()
-            },
-            reminderHour = reminderHour,
-            onChangeReminderHour = { hour ->
-                reminderHour = hour
-                settingsPrefs.edit().putInt("inactivity_reminder_hour", hour).apply()
-            },
-            onOpenCalendarSettings = { showCalendarSettingsDialog = true },
-            onOpenCategoryManage = { showCategoryManageDialog = true },
-            onExportJson = { exportLauncher.launch("planner_backup_${System.currentTimeMillis()}.json") },
-            onImportJson = { importLauncher.launch(arrayOf("application/json")) },
-            onExportCsv = { csvExportLauncher.launch("planner_export_${System.currentTimeMillis()}.csv") },
-            onDismiss = { showSettingsDialog = false }
-        )
-    }
-
-    if (showCalendarSettingsDialog) {
-        CalendarSettingsDialog(
-            onDismiss = { showCalendarSettingsDialog = false }
-        )
-    }
-
-    LaunchedEffect(selectedDate) {
-        selectedStatsEntry = null
-    }
-
-    LaunchedEffect(Unit) {
-        viewModel.checkAndNotifyGoalReminder()
-    }
-
-    if (showStatsEditDialog) {
-        selectedStatsEntry?.let { entry ->
-            EntryEditDialog(
-                entry = entry,
-                categories = categories,
-                onDismiss = { showStatsEditDialog = false },
-                onConfirm = { edited ->
-                    viewModel.updateEntry(edited)
-                    selectedStatsEntry = null
-                    showStatsEditDialog = false
-                }
-            )
-        }
-    }
-
-    if (showStatsDeleteConfirm) {
-        selectedStatsEntry?.let { entry ->
-            val categoryInfoMap = remember(categories) { categories.associateBy { it.name } }
-            EntryDeleteConfirmDialog(
-                entry = entry,
-                categoryInfoMap = categoryInfoMap,
-                onDismiss = { showStatsDeleteConfirm = false },
-                onConfirm = {
-                    viewModel.deleteEntry(entry)
-                    selectedStatsEntry = null
-                    showStatsDeleteConfirm = false
-                }
-            )
-        }
-    }
-
-    if (showDatePicker) {
-        DatePickerDialogScreen(
-            currentDate = selectedDate,
-            onDateSelected = { date -> viewModel.setSelectedDate(date); showDatePicker = false },
-            onDismiss = { showDatePicker = false }
-        )
-    }
-
-    if (showCategoryManageDialog) {
-        CategoryManageDialog(
-            categories = categories,
-            onDismiss = { showCategoryManageDialog = false },
-            onAdd = { display, hex, entryType -> viewModel.addCategory(java.util.UUID.randomUUID().toString(), display, hex, entryType) },
-            onUpdate = { name, display, hex, entryType -> viewModel.updateCategory(name, display, hex, entryType) },
-            onDelete = { name -> viewModel.deleteCategory(name) }
-        )
-    }
-
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    when (selectedTab) {
-                        0 -> {
-                            val dateFormat = remember { SimpleDateFormat("yyyy년 M월 d일 (E)", Locale.KOREAN) }
-                            val cal = remember { Calendar.getInstance() }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(onClick = {
-                                    cal.timeInMillis = selectedDate
-                                    cal.add(Calendar.DAY_OF_MONTH, -1)
-                                    viewModel.setSelectedDate(cal.timeInMillis)
-                                }) { Icon(Icons.Default.ChevronLeft, contentDescription = "이전 날", tint = MaterialTheme.colorScheme.onBackground) }
-                                Text(
-                                    text = dateFormat.format(Date(selectedDate)),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    modifier = Modifier.clickable { viewModel.setSelectedDate(System.currentTimeMillis()) }
-                                )
-                                IconButton(onClick = {
-                                    cal.timeInMillis = selectedDate
-                                    cal.add(Calendar.DAY_OF_MONTH, 1)
-                                    viewModel.setSelectedDate(cal.timeInMillis)
-                                }) { Icon(Icons.Default.ChevronRight, contentDescription = "다음 날", tint = MaterialTheme.colorScheme.onBackground) }
-                            }
-                        }
-                        1 -> Text("통계", style = MaterialTheme.typography.titleLarge)
-                        2 -> Text("GPS 지도", style = MaterialTheme.typography.titleLarge)
-                        3 -> Text("목표", style = MaterialTheme.typography.titleLarge)
-                        4 -> Text("공유 공간", style = MaterialTheme.typography.titleLarge)
-                    }
-                },
-                actions = {
-                    when (selectedTab) {
-                        0 -> {
-                            IconButton(onClick = { showDatePicker = true }) {
-                                Icon(Icons.Default.CalendarMonth, contentDescription = "날짜 선택", tint = Accent)
-                            }
-                        }
-                        1 -> {
-                            if (selectedStatsEntry != null) {
-                                IconButton(onClick = { showStatsEditDialog = true }) {
-                                    Icon(Icons.Default.Edit, contentDescription = "수정", tint = Accent)
-                                }
-                                IconButton(onClick = { showStatsDeleteConfirm = true }) {
-                                    Icon(Icons.Default.Delete, contentDescription = "삭제", tint = Accent)
-                                }
-                                IconButton(onClick = { selectedStatsEntry = null }) {
-                                    Icon(Icons.Default.Close, contentDescription = "선택 취소", tint = MaterialTheme.colorScheme.onBackground)
-                                }
-                            }
-                        }
-                        3 -> {
-                            TextButton(onClick = { showCategoryManageDialog = true }) {
-                                Text("카테고리 관리", color = Accent)
-                            }
-                        }
-                    }
-                    IconButton(onClick = { showSettingsDialog = true }) {
-                        Icon(
-                            imageVector = Icons.Default.Settings,
-                            contentDescription = "설정 및 관리",
-                            tint = MaterialTheme.colorScheme.primary
-                        )
+            val handleDeleteWithUndo: (Entry) -> Unit = { entry ->
+                viewModel.deleteEntry(entry, deletePhotoFile = false)
+                scope.launch {
+                    val res = snackbarHostState.showSnackbar(
+                        message = "기록이 삭제되었습니다.",
+                        actionLabel = "되돌리기",
+                        duration = SnackbarDuration.Short
+                    )
+                    if (res == SnackbarResult.ActionPerformed) {
+                        viewModel.restoreEntry(entry)
                     }
                 }
-            )
-        },
-        bottomBar = {
-            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                navItems.forEachIndexed { index, item ->
-                    NavigationBarItem(
-                        selected = selectedTab == index,
-                        onClick = { selectedTab = index; selectedStatsEntry = null },
-                        icon = { Icon(item.icon, contentDescription = item.label) },
-                        label = { Text(item.label) },
-                        alwaysShowLabel = true
+            }
+
+            // Collect celebration / auto-complete snackbar events
+            LaunchedEffect(Unit) {
+                viewModel.celebrationMessage.collect { msg ->
+                    snackbarHostState.showSnackbar(msg, duration = SnackbarDuration.Short)
+                }
+            }
+
+            // Deep link / app shortcut dispatcher
+            val incomingIntent by pendingDeepLinkState
+            LaunchedEffect(incomingIntent, prefs.onboardingCompleted) {
+                val uri = incomingIntent?.data ?: return@LaunchedEffect
+                if (uri.scheme != "planner") return@LaunchedEffect
+                pendingDeepLinkState.value = null
+                when (uri.host) {
+                    "record" -> {
+                        quickRecordMode = if (uri.getQueryParameter("mode") == "manual") RecordMode.DURATION else RecordMode.TIMER
+                        quickRecordGoalId = uri.getQueryParameter("goalId")?.toLongOrNull()
+                        quickRecordCategory = uri.getQueryParameter("category")
+                        navController.navigate("today") { popUpTo(navController.graph.findStartDestination().id) { saveState = true }; launchSingleTop = true }
+                        showQuickRecord = true
+                    }
+                    "timer" -> {
+                        navController.navigate("today") { popUpTo(navController.graph.findStartDestination().id) { saveState = true }; launchSingleTop = true }
+                        if (!timerState.isActive) {
+                            quickRecordMode = RecordMode.TIMER
+                            quickRecordGoalId = uri.getQueryParameter("goalId")?.toLongOrNull()
+                            quickRecordCategory = uri.getQueryParameter("category")
+                            showQuickRecord = true
+                        }
+                    }
+                    "goals" -> {
+                        navController.navigate("goals") { popUpTo(navController.graph.findStartDestination().id) { saveState = true }; launchSingleTop = true }
+                    }
+                    "goal" -> {
+                        focusedGoalId = uri.lastPathSegment?.toLongOrNull()
+                        navController.navigate("goals") { popUpTo(navController.graph.findStartDestination().id) { saveState = true }; launchSingleTop = true }
+                    }
+                    "stats" -> {
+                        insightsInitialTab = when (uri.getQueryParameter("period")) {
+                            "weekly" -> 1
+                            "monthly" -> 2
+                            "map" -> 3
+                            else -> 0
+                        }
+                        navController.navigate("insights") { popUpTo(navController.graph.findStartDestination().id) { saveState = true }; launchSingleTop = true }
+                    }
+                    "insights" -> {
+                        if (uri.lastPathSegment == "map") {
+                            insightsInitialTab = 3
+                            focusedMapEntryId = uri.getQueryParameter("focusEntryId")?.toLongOrNull()
+                        }
+                        navController.navigate("insights") { popUpTo(navController.graph.findStartDestination().id) { saveState = true }; launchSingleTop = true }
+                    }
+                    "today" -> {
+                        navController.navigate("today") { popUpTo(navController.graph.findStartDestination().id) { saveState = true }; launchSingleTop = true }
+                    }
+                }
+            }
+
+            PlannerTheme(themeMode = prefs.themeMode) {
+                val navBackStackEntry by navController.currentBackStackEntryAsState()
+                val currentRoute = navBackStackEntry?.destination?.route
+                val showChrome = currentRoute != "onboarding" && currentRoute != "settings"
+                val showFab = currentRoute == "today" || currentRoute == "goals"
+
+                if (showQuickRecord) {
+                    QuickRecordBottomSheet(
+                        selectedDate = if (currentRoute == "today") todayDayStart else selectedDate,
+                        categories = activeCategories.ifEmpty { categories },
+                        goals = allActiveGoals,
+                        templates = templates,
+                        isGpsDefaultEnabled = prefs.gpsDefaultEnabled,
+                        locationState = locationState,
+                        isFetchingLocation = isFetchingLocation,
+                        initialMode = quickRecordMode,
+                        initialGoalId = quickRecordGoalId,
+                        initialCategory = quickRecordCategory,
+                        onToggleGpsDefault = viewModel::setGpsDefaultEnabled,
+                        onFetchLocation = viewModel::fetchCurrentLocation,
+                        onClearLocation = viewModel::clearLocation,
+                        onStartTimer = { cats, displays, note, timerMin, photo, goalId, planId ->
+                            viewModel.startTracking(cats, displays, note, timerMin, photo, goalId, planId)
+                        },
+                        onSaveEntry = { cat, durSec, note, start, end, entryType, count, photo, skipAutoLoc, goalId, planId ->
+                            viewModel.addEntry(
+                                category = cat,
+                                minutes = durSec / 60,
+                                durationSeconds = durSec,
+                                note = note,
+                                startTime = start,
+                                endTime = end,
+                                entryType = entryType,
+                                count = count,
+                                photoUri = photo,
+                                skipAutoLocation = skipAutoLoc,
+                                goalId = goalId,
+                                planItemId = planId
+                            )
+                        },
+                        onUseTemplate = { tmpl ->
+                            viewModel.useTemplate(tmpl)
+                            if (tmpl.latitude != null && tmpl.longitude != null) {
+                                viewModel.setPresetLocation(tmpl.latitude, tmpl.longitude, tmpl.locationName)
+                            }
+                        },
+                        onDismiss = {
+                            showQuickRecord = false
+                            quickRecordGoalId = null
+                            quickRecordCategory = null
+                        }
                     )
                 }
+
+                Scaffold(
+                    snackbarHost = { SnackbarHost(snackbarHostState) },
+                    floatingActionButton = {
+                        if (showFab) {
+                            FloatingActionButton(
+                                onClick = {
+                                    quickRecordMode = RecordMode.TIMER
+                                    quickRecordGoalId = null
+                                    quickRecordCategory = null
+                                    showQuickRecord = true
+                                },
+                                containerColor = Accent,
+                                contentColor = Color.White
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = "빠른 기록")
+                            }
+                        }
+                    },
+                    bottomBar = {
+                        if (showChrome) {
+                            NavigationBar {
+                                mainTabs.forEach { tab ->
+                                    NavigationBarItem(
+                                        selected = currentRoute?.startsWith(tab.route) == true,
+                                        onClick = {
+                                            navController.navigate(tab.route) {
+                                                popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                                                launchSingleTop = true
+                                                restoreState = true
+                                            }
+                                        },
+                                        icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                        label = { Text(tab.label) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                ) { padding ->
+                    val startDest = remember(prefs.onboardingCompleted) {
+                        if (prefs.onboardingCompleted) "today" else "onboarding"
+                    }
+
+                    NavHost(
+                        navController = navController,
+                        startDestination = startDest,
+                        modifier = Modifier.padding(padding)
+                    ) {
+                        composable("onboarding") {
+                            OnboardingScreen(
+                                categories = activeCategories.ifEmpty { categories },
+                                onAddPresetGoal = { cat, title, pType, tMin, tCnt ->
+                                    viewModel.saveGoalFromForm(
+                                        existing = null,
+                                        category = cat,
+                                        title = title,
+                                        periodType = pType,
+                                        targetMinutes = tMin,
+                                        targetCount = tCnt,
+                                        deadline = 0L,
+                                        autoComplete = true
+                                    )
+                                },
+                                onFinish = { remEnabled, remHour ->
+                                    viewModel.completeOnboarding(remEnabled, remHour)
+                                    navController.navigate("today") {
+                                        popUpTo("onboarding") { inclusive = true }
+                                    }
+                                }
+                            )
+                        }
+
+                        composable(
+                            route = "today",
+                            deepLinks = listOf(navDeepLink { uriPattern = "planner://today" })
+                        ) {
+                            TodayScreen(
+                                todayDayStart = todayDayStart,
+                                categories = categories,
+                                activeCategories = activeCategories,
+                                todayEntries = todayEntries,
+                                todayPlanItems = todayPlanItems,
+                                carryOverPlanItems = carryOverPlanItems,
+                                suggestedGoals = suggestedGoals,
+                                goals = allActiveGoals,
+                                goalProgressMap = goalProgressMap,
+                                templates = templates,
+                                currentStreak = currentStreak,
+                                timerState = timerState,
+                                elapsedSeconds = elapsedSeconds,
+                                onPauseTimer = viewModel::pauseTracking,
+                                onResumeTimer = viewModel::resumeTracking,
+                                onStopTimer = { saveUnder60, pad ->
+                                    viewModel.stopAndSaveTimer(saveUnder60Seconds = saveUnder60, padToOneMinute = pad)
+                                },
+                                onCancelTimer = viewModel::cancelTracking,
+                                onStartTimerForPlan = { plan ->
+                                    val catDisplay = categories.firstOrNull { it.name == plan.category }?.displayName ?: plan.category
+                                    viewModel.startTracking(
+                                        categories = setOf(plan.category),
+                                        categoryDisplays = catDisplay,
+                                        note = plan.title,
+                                        timerMinutes = if (plan.plannedMinutes > 0) plan.plannedMinutes.toString() else "",
+                                        goalId = plan.goalId,
+                                        planItemId = plan.id
+                                    )
+                                },
+                                onQuickCountForPlan = { plan ->
+                                    viewModel.addEntry(
+                                        category = plan.category,
+                                        minutes = 0,
+                                        durationSeconds = 0,
+                                        note = plan.title,
+                                        startTime = System.currentTimeMillis(),
+                                        endTime = System.currentTimeMillis(),
+                                        entryType = "COUNT",
+                                        count = 1,
+                                        goalId = plan.goalId,
+                                        planItemId = plan.id
+                                    )
+                                },
+                                onTogglePlanDone = viewModel::togglePlanDone,
+                                onCarryOverPlan = viewModel::carryOverPlanItem,
+                                onSkipPlan = viewModel::skipPlanItem,
+                                onDeletePlan = viewModel::deletePlanItem,
+                                onAddPlanItem = { cat, title, min, gId ->
+                                    viewModel.addPlanItem(todayDayStart, cat, title, min, 0, gId)
+                                },
+                                onAddGoalToTodayPlan = viewModel::addGoalToTodayPlan,
+                                onQuickSaveTemplate = { tmpl ->
+                                    viewModel.useTemplate(tmpl)
+                                    val now = System.currentTimeMillis()
+                                    val durSec = if (tmpl.entryType == "DURATION") tmpl.durationMinutes * 60 else 0
+                                    viewModel.addEntry(
+                                        category = tmpl.category,
+                                        minutes = if (tmpl.entryType == "DURATION") tmpl.durationMinutes else 0,
+                                        durationSeconds = durSec,
+                                        note = tmpl.note,
+                                        startTime = if (durSec > 0) now - durSec * 1000L else now,
+                                        endTime = if (tmpl.entryType == "EVENT") 0L else now,
+                                        entryType = tmpl.entryType,
+                                        count = if (tmpl.entryType == "COUNT") tmpl.defaultCount.coerceAtLeast(1) else 0,
+                                        latitude = tmpl.latitude,
+                                        longitude = tmpl.longitude,
+                                        locationName = tmpl.locationName,
+                                        goalId = tmpl.goalId
+                                    )
+                                    scope.launch { snackbarHostState.showSnackbar("'${tmpl.name}' 저장됨") }
+                                },
+                                onStartTimerTemplate = { tmpl ->
+                                    viewModel.useTemplate(tmpl)
+                                    if (tmpl.latitude != null && tmpl.longitude != null) {
+                                        viewModel.setPresetLocation(tmpl.latitude, tmpl.longitude, tmpl.locationName)
+                                    }
+                                    val catDisplay = categories.firstOrNull { it.name == tmpl.category }?.displayName ?: tmpl.category
+                                    viewModel.startTracking(
+                                        categories = setOf(tmpl.category),
+                                        categoryDisplays = catDisplay,
+                                        note = tmpl.note,
+                                        timerMinutes = "",
+                                        goalId = tmpl.goalId
+                                    )
+                                },
+                                onEditEntry = viewModel::updateEntry,
+                                onDeleteEntryWithUndo = handleDeleteWithUndo,
+                                onLocationClick = { entry ->
+                                    insightsInitialTab = 3
+                                    focusedMapEntryId = entry.id
+                                    navController.navigate("insights") {
+                                        popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                                        launchSingleTop = true
+                                    }
+                                },
+                                onOpenSettings = { navController.navigate("settings") },
+                                onOpenGoals = {
+                                    navController.navigate("goals") {
+                                        popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                                        launchSingleTop = true
+                                    }
+                                },
+                                onOpenQuickRecord = {
+                                    quickRecordMode = RecordMode.DURATION
+                                    quickRecordGoalId = null
+                                    quickRecordCategory = null
+                                    showQuickRecord = true
+                                }
+                            )
+                        }
+
+                        composable(
+                            route = "goals",
+                            deepLinks = listOf(navDeepLink { uriPattern = "planner://goals" })
+                        ) {
+                            GoalsScreen(
+                                currentYear = currentYear,
+                                currentMonth = currentMonth,
+                                goals = goals,
+                                goalProgressMap = goalProgressMap,
+                                categories = categories,
+                                activeCategories = activeCategories,
+                                isInGroup = !userProfile?.groupId.isNullOrBlank(),
+                                focusedGoalId = focusedGoalId,
+                                onConsumeFocusedGoal = { focusedGoalId = null },
+                                onPrevMonth = {
+                                    val cal = Calendar.getInstance().apply { set(currentYear, currentMonth - 1, 1); add(Calendar.MONTH, -1) }
+                                    viewModel.setCurrentMonth(cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1)
+                                },
+                                onNextMonth = {
+                                    val cal = Calendar.getInstance().apply { set(currentYear, currentMonth - 1, 1); add(Calendar.MONTH, 1) }
+                                    viewModel.setCurrentMonth(cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1)
+                                },
+                                onSaveGoal = viewModel::saveGoalFromForm,
+                                onToggleComplete = viewModel::toggleGoalComplete,
+                                onArchiveGoal = viewModel::archiveGoal,
+                                onDeleteGoal = viewModel::deleteGoal,
+                                onAddGoalToTodayPlan = viewModel::addGoalToTodayPlan,
+                                onStartTimerForGoal = { goal ->
+                                    val display = categories.firstOrNull { it.name == goal.category }?.displayName ?: goal.category
+                                    viewModel.startTracking(setOf(goal.category), display, goal.displayTitle, "", goalId = goal.id)
+                                    navController.navigate("today")
+                                },
+                                onQuickIncrementCount = { goal -> viewModel.quickIncrementGoalCount(goal, 1) },
+                                onShareGoalToGroup = { goal ->
+                                    viewModel.publishGoalToGroup(goal) { _, msg ->
+                                        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            )
+                        }
+
+                        composable(
+                            route = "insights",
+                            deepLinks = listOf(
+                                navDeepLink { uriPattern = "planner://stats?period={period}" },
+                                navDeepLink { uriPattern = "planner://insights/map?focusEntryId={focusEntryId}" }
+                            ),
+                            arguments = listOf(
+                                navArgument("period") { type = NavType.StringType; nullable = true; defaultValue = null },
+                                navArgument("focusEntryId") { type = NavType.StringType; nullable = true; defaultValue = null }
+                            )
+                        ) {
+                            InsightsScreen(
+                                selectedDate = selectedDate,
+                                currentYear = currentYear,
+                                currentMonth = currentMonth,
+                                categories = categories,
+                                activeCategories = activeCategories,
+                                entriesForSelectedDate = entriesForSelectedDate,
+                                selectedDayPlanItems = selectedDayPlanItems,
+                                goals = goals,
+                                goalProgressMap = goalProgressMap,
+                                dailyStats = dailyStats,
+                                weeklyStats = weeklyStats,
+                                monthlyStats = monthlyStats,
+                                weeklyDailyStats = weeklyDailyStats,
+                                monthlyDailyStats = monthlyDailyStats,
+                                hourlyStats = hourlyStats,
+                                currentWeeklyReflection = currentWeeklyReflection,
+                                currentMonthlyReflection = currentMonthlyReflection,
+                                gpsEntries = gpsEntries,
+                                locationState = locationState,
+                                currentStreak = currentStreak,
+                                insightsUseCase = viewModel.insightsUseCase,
+                                initialTabIndex = insightsInitialTab,
+                                focusedMapEntryId = focusedMapEntryId,
+                                onConsumeFocusedMapEntry = { focusedMapEntryId = null },
+                                onSelectDate = viewModel::setSelectedDate,
+                                onPrevMonth = {
+                                    val cal = Calendar.getInstance().apply { set(currentYear, currentMonth - 1, 1); add(Calendar.MONTH, -1) }
+                                    viewModel.setCurrentMonth(cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1)
+                                },
+                                onNextMonth = {
+                                    val cal = Calendar.getInstance().apply { set(currentYear, currentMonth - 1, 1); add(Calendar.MONTH, 1) }
+                                    viewModel.setCurrentMonth(cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1)
+                                },
+                                onEditEntry = viewModel::updateEntry,
+                                onDeleteEntryWithUndo = handleDeleteWithUndo,
+                                onSaveReflection = viewModel::saveReflection,
+                                onAdjustGoalTarget = { goal, newTarget ->
+                                    if (goal.targetMinutes > 0) viewModel.upsertGoal(goal.copy(targetMinutes = newTarget))
+                                    else viewModel.upsertGoal(goal.copy(targetCount = newTarget))
+                                },
+                                onShareStatsCard = { dateText, totalMinutes, streak, topCat ->
+                                    exportViewModel.shareStatsCard(this@MainActivity, dateText, totalMinutes, streak, topCat)
+                                },
+                                onFetchLocation = viewModel::fetchCurrentLocation,
+                                onStartRecordAtLocation = { lat, lng, name ->
+                                    viewModel.setPresetLocation(lat, lng, name)
+                                    quickRecordMode = RecordMode.TIMER
+                                    showQuickRecord = true
+                                }
+                            )
+                        }
+
+                        composable("social") {
+                            ShareScreen(viewModel = viewModel, categories = categories)
+                        }
+
+                        composable("settings") {
+                            SettingsScreen(
+                                prefs = prefs,
+                                categories = categories,
+                                goals = allActiveGoals,
+                                templates = templates,
+                                locationState = locationState,
+                                onBack = { navController.popBackStack() },
+                                onChangeTheme = viewModel::setThemeMode,
+                                onToggleGpsDefault = viewModel::setGpsDefaultEnabled,
+                                onToggleShareLocation = viewModel::setShareLocationEnabled,
+                                onChangeReminder = viewModel::setReminder,
+                                onToggleStreakProtection = viewModel::setStreakProtectionEnabled,
+                                onAddCategory = viewModel::addCategory,
+                                onUpdateCategory = viewModel::updateCategory,
+                                onArchiveCategory = viewModel::archiveCategory,
+                                onUnarchiveCategory = viewModel::unarchiveCategory,
+                                onMoveCategoryOrder = viewModel::moveCategoryOrder,
+                                onAddTemplate = viewModel::addTemplate,
+                                onDeleteTemplate = viewModel::deleteTemplate,
+                                onExportJson = { exportJsonLauncher.launch("planner_backup_v3.json") },
+                                onImportJson = { importJsonLauncher.launch(arrayOf("application/json", "*/*")) },
+                                onExportCsv = { exportCsvLauncher.launch("planner_entries.csv") }
+                            )
+                        }
+                    }
+                }
             }
         }
-    ) { padding ->
-        Box(modifier = Modifier.padding(padding)) {
-            when (selectedTab) {
-                0 -> MainScreen(
-                    categories = categories,
-                    selectedDate = selectedDate,
-                    onAddEntry = { cat, min, note, s, e, type, count, photo, lat, lng, locName, skipAuto ->
-                        viewModel.addEntry(cat, min, note, s, e, type, count, photo, lat, lng, locName, skipAuto)
-                    },
-                    isTracking = isTracking,
-                    elapsedSeconds = elapsedSeconds,
-                    alarmTriggered = alarmTriggered,
-                    restoredNote = restoredNote,
-                    restoredCategories = restoredCategories,
-                    restoredPhotoUri = restoredPhotoUri,
-                    templates = templates,
-                    onAddTemplate = { name, cat, note, mins, type, count, locName ->
-                        viewModel.addTemplate(name, cat, note, mins, type, count, locName)
-                    },
-                    onDeleteTemplate = { viewModel.deleteTemplate(it) },
-                    onUseTemplate = { viewModel.useTemplate(it) },
-                    onStartTracking = { cats, displays, note, timerMinutes, photo -> viewModel.startTracking(cats, displays, note, timerMinutes, photo) },
-                    onStopTrackingAndSave = { cats, note, photo, lat, lng, locName, skipAuto ->
-                        viewModel.stopTrackingAndSave(cats, note, photo, lat, lng, locName, skipAuto)
-                    },
-                    onCancelTracking = { viewModel.cancelTracking() },
-                    onClearAlarm = { viewModel.clearAlarmTriggered() },
-                    isGpsDefaultEnabled = isGpsDefaultEnabled,
-                    onSetGpsDefaultEnabled = { viewModel.setGpsDefaultEnabled(it) },
-                    locationState = locationState,
-                    isFetchingLocation = isFetchingLocation,
-                    onFetchLocation = { viewModel.fetchCurrentLocation() },
-                    onClearLocation = { viewModel.clearLocation() },
-                    dailyEntries = entries,
-                    onUpdateEntry = { viewModel.updateEntry(it) },
-                    onDeleteEntry = { viewModel.deleteEntry(it) }
-                )
-                1 -> StatsScreen(
-                    categories = categories,
-                    currentYear = yearly,
-                    currentMonth = monthly,
-                    selectedDate = selectedDate,
-                    dailyEntries = entries,
-                    monthlyStats = stats,
-                    dailyStats = dailyStats,
-                    weeklyStats = weeklyStats,
-                    weeklyDailyStats = weeklyDailyStats,
-                    weeklyDailyCategoryStats = weeklyDailyCategoryStats,
-                    monthlyDailyStats = monthlyDailyStats,
-                    monthlyDailyCategoryMap = monthlyDailyCategoryMap,
-                    onMonthChange = { y, m -> viewModel.setCurrentMonth(y, m) },
-                    onDateSelected = { viewModel.setSelectedDate(it) },
-                    onNavigateToGoals = { selectedTab = 3 },
-                    currentStreak = currentStreak,
-                    longestStreak = longestStreak,
-                    hourlyStats = hourlyStats,
-                    onShareStatsCard = { dateText, totalMins, streak, topCat ->
-                        exports.shareStatsCard(ctx, dateText, totalMins, streak, topCat)
-                    },
-                    selectedEntry = selectedStatsEntry,
-                    onSelectEntry = { selectedStatsEntry = it },
-                    onUpdateEntry = { viewModel.updateEntry(it) },
-                    onDeleteEntry = { viewModel.deleteEntry(it) },
-                    onRestoreEntry = { viewModel.restoreEntry(it) },
-                    onRequestEdit = { entry ->
-                        selectedStatsEntry = entry
-                        showStatsEditDialog = true
-                    },
-                    onRequestDelete = { entry ->
-                        selectedStatsEntry = entry
-                        showStatsDeleteConfirm = true
-                    },
-                    onOpenEntryOnMap = { entry ->
-                        focusedMapEntryId = entry.id
-                        selectedTab = 2
-                    }
-                )
-                2 -> MapScreen(
-                    gpsEntries = gpsEntries,
-                    categories = categories,
-                    selectedDate = selectedDate,
-                    currentYear = yearly,
-                    currentMonth = monthly,
-                    locationState = locationState,
-                    onFetchLocation = { viewModel.fetchCurrentLocation() },
-                    focusedEntryId = focusedMapEntryId,
-                    onConsumeFocusedEntry = { focusedMapEntryId = null },
-                    onStartRecordAtLocation = { lat, lng, name ->
-                        viewModel.setPresetLocation(lat, lng, name)
-                        selectedTab = 0
-                    }
-                )
-                3 -> GoalsScreen(
-                    categories = categories,
-                    currentYear = yearly,
-                    currentMonth = monthly,
-                    goals = goals,
-                    categoryProgress = categoryProgress,
-                    onUpsertGoal = { viewModel.upsertGoal(it) },
-                    onDeleteGoal = { viewModel.deleteGoal(it) }
-                )
-                4 -> ShareScreen(
-                    viewModel = viewModel,
-                    categories = categories
-                )
-            }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        pendingDeepLinkState.value = intent
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::viewModel.isInitialized) {
+            viewModel.refreshTodayIfDayChanged()
         }
     }
 }

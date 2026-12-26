@@ -2,129 +2,178 @@ package com.planner.tracker.ui.screens
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.planner.tracker.data.CategoryEntity
 import com.planner.tracker.data.Entry
+import com.planner.tracker.data.Repository
+import com.planner.tracker.domain.TimelineBlock
 import com.planner.tracker.ui.theme.Accent
 import com.planner.tracker.ui.theme.categoryColorFromHex
-import kotlin.math.cos
-import kotlin.math.sin
-import java.util.Calendar
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
-private fun timeToAngle(hourOfDay: Int, minute: Int): Float {
-    val h = hourOfDay % 12
-    return (h * 30 + minute * 0.5f) - 90f
-}
-
+/**
+ * 24-hour vertical timeline displaying scheduled plan blocks (dashed) vs actual entries (solid),
+ * with midnight spillover clipping handled upstream by InsightsUseCase.
+ */
 @Composable
-internal fun DailyClockView(
-    entries: List<Entry>,
-    categoryMap: Map<String, CategoryEntity>
+fun DailyClockView(
+    dayStartMs: Long,
+    blocks: List<TimelineBlock>,
+    categoryMap: Map<String, CategoryEntity>,
+    onEntryClick: (Entry) -> Unit = {}
 ) {
-    val entriesWithTime = entries.filter { it.startTime > 0 && it.endTime > 0 }
-    val cal = remember { Calendar.getInstance() }
+    val hourHeight: Dp = 36.dp
+    val dayRange = remember(dayStartMs) { Repository.getDayRange(dayStartMs) }
+    val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
 
-    Card(shape = RoundedCornerShape(12.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(text = "12시간 시계", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground)
-            Spacer(modifier = Modifier.height(12.dp))
+    val planBlocks = remember(blocks) { blocks.filter { it.isPlan } }
+    val actualBlocks = remember(blocks) { blocks.filter { !it.isPlan } }
 
-            Canvas(modifier = Modifier.size(260.dp)) {
-                val cx = size.width / 2f
-                val cy = size.height / 2f
-                val radius = minOf(cx, cy) - 16f
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("24시간 타임라인", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text("점선: 계획  ·  실선: 실제", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Spacer(Modifier.height(8.dp))
 
-                drawCircle(color = Accent.copy(alpha = 0.06f), radius = radius, center = Offset(cx, cy))
+            val totalHeight = hourHeight * 24
+            val gridLineColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.16f)
 
-                entriesWithTime.forEach { entry ->
-                    cal.timeInMillis = entry.startTime
-                    val startHour = cal.get(Calendar.HOUR_OF_DAY)
-                    val startMin = cal.get(Calendar.MINUTE)
-                    cal.timeInMillis = entry.endTime
-                    val endHour = cal.get(Calendar.HOUR_OF_DAY)
-                    val endMin = cal.get(Calendar.MINUTE)
+            Box(modifier = Modifier.fillMaxWidth().height(totalHeight)) {
+                // Background hour lines
+                Canvas(modifier = Modifier.fillMaxWidth().height(totalHeight)) {
+                    val pxPerHour = size.height / 24f
+                    val dash = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
+                    for (h in 0..24) {
+                        val y = h * pxPerHour
+                        drawLine(
+                            color = gridLineColor,
+                            start = Offset(44.dp.toPx(), y),
+                            end = Offset(size.width, y),
+                            strokeWidth = if (h % 6 == 0) 2f else 1f,
+                            pathEffect = if (h % 6 == 0) null else dash
+                        )
+                    }
+                }
 
-                    val startAngle = timeToAngle(startHour, startMin)
-                    val endAngle = timeToAngle(endHour, endMin)
-                    val sweep = if (endAngle > startAngle) endAngle - startAngle else (360f - startAngle + endAngle)
-
-                    val catInfo = categoryMap[entry.category]
-                    val color = if (catInfo != null) categoryColorFromHex(catInfo.colorHex) else Accent
-
-                    drawArc(
-                        color = color.copy(alpha = 0.55f),
-                        startAngle = startAngle,
-                        sweepAngle = sweep,
-                        useCenter = true,
-                        topLeft = Offset(cx - radius, cy - radius),
-                        size = Size(radius * 2, radius * 2)
+                // Hour labels
+                for (h in 0..23) {
+                    Text(
+                        text = String.format(Locale.ROOT, "%02d:00", h),
+                        fontSize = 10.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (h % 3 == 0) 0.9f else 0.45f),
+                        modifier = Modifier.offset(y = hourHeight * h - 6.dp)
                     )
                 }
 
-                for (i in 0 until 12) {
-                    val angle = Math.toRadians((i * 30 - 90).toDouble())
-                    val outerX = cx + (radius * cos(angle)).toFloat()
-                    val outerY = cy + (radius * sin(angle)).toFloat()
-                    val innerX = cx + (radius * 0.85f * cos(angle)).toFloat()
-                    val innerY = cy + (radius * 0.85f * sin(angle)).toFloat()
-                    drawLine(
-                        color = Accent.copy(alpha = 0.6f),
-                        start = Offset(innerX, innerY),
-                        end = Offset(outerX, outerY),
-                        strokeWidth = if (i % 3 == 0) 3f else 1.5f
-                    )
+                // Plan blocks (left column, dashed border)
+                val daySpanMs = (dayRange.second - dayRange.first).coerceAtLeast(1L).toFloat()
+                planBlocks.forEach { block ->
+                    val startFrac = ((block.startMs - dayRange.first).toFloat() / daySpanMs).coerceIn(0f, 1f)
+                    val endFrac = ((block.endMs - dayRange.first).toFloat() / daySpanMs).coerceIn(startFrac, 1f)
+                    val topDp = totalHeight * startFrac
+                    val heightDp = (totalHeight * (endFrac - startFrac)).coerceAtLeast(18.dp)
+                    val color = categoryMap[block.category]?.let { categoryColorFromHex(it.colorHex) } ?: Accent
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.42f)
+                            .offset(x = 46.dp, y = topDp)
+                            .height(heightDp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(color.copy(alpha = 0.14f))
+                            .border(1.dp, color.copy(alpha = 0.7f), RoundedCornerShape(6.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = "계획 · ${block.title}",
+                            fontSize = 10.sp,
+                            color = color,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
 
-                drawCircle(color = Accent.copy(alpha = 0.2f), radius = 8f, center = Offset(cx, cy))
-            }
+                // Actual blocks (right column, solid)
+                actualBlocks.forEach { block ->
+                    val startFrac = ((block.startMs - dayRange.first).toFloat() / daySpanMs).coerceIn(0f, 1f)
+                    val endFrac = ((block.endMs - dayRange.first).toFloat() / daySpanMs).coerceIn(startFrac, 1f)
+                    val topDp = totalHeight * startFrac
+                    val heightDp = (totalHeight * (endFrac - startFrac)).coerceAtLeast(20.dp)
+                    val color = categoryMap[block.category]?.let { categoryColorFromHex(it.colorHex) } ?: Accent
+                    val hasPlans = planBlocks.isNotEmpty()
 
-            Spacer(modifier = Modifier.height(12.dp))
-
-            entriesWithTime.take(6).forEach { entry ->
-                val catInfo = categoryMap[entry.category]
-                val color = if (catInfo != null) categoryColorFromHex(catInfo.colorHex) else Accent
-                val displayName = catInfo?.displayName ?: entry.category
-                cal.timeInMillis = entry.startTime
-                val sh = cal.get(Calendar.HOUR_OF_DAY)
-                val sm = cal.get(Calendar.MINUTE)
-                cal.timeInMillis = entry.endTime
-                val eh = cal.get(Calendar.HOUR_OF_DAY)
-                val em = cal.get(Calendar.MINUTE)
-                Row(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(8.dp).clip(CircleShape).background(color))
-                    Spacer(Modifier.width(6.dp))
-                    Text(text = displayName, color = MaterialTheme.colorScheme.onBackground, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                    Text(text = "${sh}:${sm.toString().padStart(2, '0')}-${eh}:${em.toString().padStart(2, '0')}", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = if (hasPlans) 160.dp else 46.dp, end = 4.dp)
+                            .offset(y = topDp)
+                            .height(heightDp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(color.copy(alpha = 0.85f))
+                            .clickable { block.entry?.let(onEntryClick) }
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        val label = buildString {
+                            if (block.isSpillover) append("↪ ")
+                            append(block.title)
+                            append(" (${timeFmt.format(Date(block.startMs))})")
+                        }
+                        Text(
+                            text = label,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
-            if (entriesWithTime.size > 6) {
-                Text(text = "...외 ${entriesWithTime.size - 6}개", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+
+            if (blocks.isEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "시작/종료 시각이 있는 기록이나 시간 지정 계획이 표시됩니다.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }

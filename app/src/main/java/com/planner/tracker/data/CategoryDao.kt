@@ -8,10 +8,19 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface CategoryDao {
-    @Query("SELECT * FROM categories ORDER BY isDefault DESC, displayName ASC")
+    @Query("SELECT * FROM categories WHERE isArchived = 0 ORDER BY sortOrder ASC, isDefault DESC, displayName ASC")
+    fun getActiveCategories(): Flow<List<CategoryEntity>>
+
+    @Query("SELECT * FROM categories WHERE isArchived = 0 ORDER BY sortOrder ASC, isDefault DESC, displayName ASC")
+    suspend fun getActiveOnce(): List<CategoryEntity>
+
+    @Query("SELECT * FROM categories ORDER BY sortOrder ASC, isDefault DESC, displayName ASC")
+    fun getAllCategoriesIncludingArchived(): Flow<List<CategoryEntity>>
+
+    @Query("SELECT * FROM categories ORDER BY sortOrder ASC, isDefault DESC, displayName ASC")
     fun getAll(): Flow<List<CategoryEntity>>
 
-    @Query("SELECT * FROM categories ORDER BY isDefault DESC, displayName ASC")
+    @Query("SELECT * FROM categories ORDER BY sortOrder ASC, isDefault DESC, displayName ASC")
     suspend fun getAllOnce(): List<CategoryEntity>
 
     @Query("SELECT * FROM categories WHERE name = :name LIMIT 1")
@@ -20,6 +29,15 @@ interface CategoryDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(category: CategoryEntity)
 
-    @Query("DELETE FROM categories WHERE name = :name AND isDefault = 0")
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(categories: List<CategoryEntity>)
+
+    @Query("UPDATE categories SET isArchived = 1 WHERE name = :name AND isDefault = 0")
+    suspend fun archive(name: String)
+
+    @Query("UPDATE categories SET isArchived = 0 WHERE name = :name")
+    suspend fun unarchive(name: String)
+
+    @Query("UPDATE categories SET isArchived = 1 WHERE name = :name AND isDefault = 0")
     suspend fun delete(name: String)
 }

@@ -18,7 +18,7 @@ object WearDataManager {
         scope.launch {
             try {
                 val jsonArray = JSONArray()
-                categories.forEach { category ->
+                categories.filter { !it.isArchived }.forEach { category ->
                     val obj = JSONObject().apply {
                         put("name", category.name)
                         put("displayName", category.displayName)
@@ -32,58 +32,72 @@ object WearDataManager {
                     dataMap.putString("json", jsonArray.toString())
                     dataMap.putLong("timestamp", System.currentTimeMillis())
                 }
-                
+
                 Wearable.getDataClient(context).putDataItem(request.asPutDataRequest())
-                Log.d(TAG, "Successfully synced categories: ${jsonArray.length()} items")
+                Log.d(TAG, "Successfully synced active categories: ${jsonArray.length()} items")
             } catch (e: Exception) {
                 Log.e(TAG, "Error syncing categories to wear", e)
             }
         }
     }
 
-    fun syncTrackingState(
-        context: Context,
-        isTracking: Boolean,
-        startElapsed: Long,
-        targetSec: Int,
-        note: String,
-        categories: Set<String>,
-        categoryDisplays: String,
-        photoUri: String?
-    ) {
+    /**
+     * Sync tracking state using Wall-Clock Epoch (`resumed_at_epoch_ms` + `accumulated_seconds` + `status`)
+     * to eliminate phone-watch boot clock skew, while keeping legacy keys for older Watch builds.
+     */
+    fun syncTrackingState(context: Context, state: ActiveTimerState) {
         scope.launch {
             try {
                 val request = PutDataMapRequest.create("/tracking_state").apply {
-                    dataMap.putBoolean("is_tracking", isTracking)
-                    dataMap.putLong("start_elapsed", startElapsed)
-                    dataMap.putInt("target_sec", targetSec)
-                    dataMap.putString("note", note)
-                    dataMap.putString("categories", categories.joinToString(","))
-                    dataMap.putString("category_displays", categoryDisplays)
-                    dataMap.putString("photo_uri", photoUri ?: "")
-                    dataMap.putLong("timestamp", System.currentTimeMillis()) // Force update
+                    dataMap.putBoolean("is_tracking", state.isActive)
+                    dataMap.putString("timer_status", state.status)
+                    dataMap.putLong("accumulated_seconds", state.accumulatedSeconds)
+                    dataMap.putLong("resumed_at_epoch_ms", state.resumedAtEpochMs)
+                    dataMap.putLong("started_wall_clock", state.startedWallClock)
+                    dataMap.putInt("target_sec", state.targetSeconds)
+                    dataMap.putString("note", state.note)
+                    dataMap.putString("categories", state.categories.joinToString(","))
+                    dataMap.putString("category_displays", state.categoryDisplays)
+                    dataMap.putString("photo_uri", state.photoUri ?: "")
+                    dataMap.putLong("goal_id", state.goalId ?: 0L)
+                    dataMap.putLong("plan_item_id", state.planItemId ?: 0L)
+                    dataMap.putLong("timestamp", System.currentTimeMillis())
                 }
 
                 Wearable.getDataClient(context).putDataItem(request.asPutDataRequest())
-                Log.d(TAG, "Successfully synced tracking state: isTracking=$isTracking")
+                Log.d(TAG, "Successfully synced tracking state: status=${state.status}")
             } catch (e: Exception) {
                 Log.e(TAG, "Error syncing tracking state to wear", e)
             }
         }
     }
 
-    fun syncTodayTotalMinutes(context: Context, totalMinutes: Int) {
+    fun syncTodaySummary(
+        context: Context,
+        totalSeconds: Int,
+        goalPercent: Int = 0,
+        currentStreak: Int = 0,
+        dayKey: String = ""
+    ) {
         scope.launch {
             try {
                 val request = PutDataMapRequest.create("/today_total_minutes").apply {
-                    dataMap.putInt("total_minutes", totalMinutes)
+                    dataMap.putInt("total_minutes", totalSeconds / 60)
+                    dataMap.putInt("total_seconds", totalSeconds)
+                    dataMap.putInt("goal_percent", goalPercent.coerceIn(0, 100))
+                    dataMap.putInt("current_streak", currentStreak.coerceAtLeast(0))
+                    dataMap.putString("day_key", dayKey)
                     dataMap.putLong("timestamp", System.currentTimeMillis())
                 }
                 Wearable.getDataClient(context).putDataItem(request.asPutDataRequest())
-                Log.d(TAG, "Successfully synced today total minutes: $totalMinutes")
+                Log.d(TAG, "Successfully synced today summary: ${totalSeconds}s, goal=$goalPercent%, streak=$currentStreak")
             } catch (e: Exception) {
-                Log.e(TAG, "Error syncing today total minutes to wear", e)
+                Log.e(TAG, "Error syncing today summary to wear", e)
             }
         }
+    }
+
+    fun syncTodayTotalMinutes(context: Context, totalMinutes: Int) {
+        syncTodaySummary(context, totalMinutes * 60)
     }
 }

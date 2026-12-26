@@ -1,13 +1,254 @@
 rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Collection: users
+// Document ID: {userId} (Firebase Auth UID)
+// Fields:
+//   - uid: string (optional for minimal membership-batch docs, must equal userId if set, immutable once set)
+//   - email: string (optional, <= 254 chars, PII - owner read/write only)
+//   - displayName: string (optional, <= 100 chars)
+//   - groupId: string | null (optional, <= 128 chars; deleted on leave)
+//
+// Subcollection: users/{userId}/fcmTokens
+// Document ID: {tokenId} (1..512 chars)
+// Fields:
+//   - token: string (required, 1..512 chars) - FCM registration token
+//   - updatedAt: number (optional, >= 0) - epoch ms timestamp
+//
+// Collection: groups
+// Document ID: {groupId} (unlisted bearer invite code, e.g. GP-...)
+// Fields (existing contract preserved verbatim):
+//   - groupId: string (required on create, == groupId, immutable)
+//   - name: string (optional, group display name)
+//   - createdBy: string (required on create, == auth.uid, immutable)
+//   - createdAt: int (optional, immutable)
+//   - members: list<string> (required on create, [auth.uid]; only self join/leave via batch with users/{uid}.groupId)
+//
+// Subcollection: groups/{groupId}/entries
+// Document ID: {entry} (UUID syncId or legacy numeric ID, 1..128 chars)
+// Fields:
+//   - id: string (required, == entry, 1..128 chars, immutable)
+//   - userId: string (required, == creator auth.uid, 1..128 chars, immutable)
+//   - userName: string (optional, <= 100 chars, mutable by owner)
+//   - category: string (optional, <= 100 chars, mutable by owner)
+//   - minutes: int (optional, 0..1000000, mutable by owner)
+//   - durationSeconds: int (optional, 0..60000000, mutable by owner)
+//   - entryType: string (optional, in ['DURATION', 'COUNT', 'EVENT'], mutable by owner)
+//   - count: int (optional, 0..1000000, mutable by owner)
+//   - note: string (optional, <= 2000 chars, mutable by owner)
+//   - photoUrl: string | null (optional, empty or http(s) URL <= 2048 chars, mutable by owner)
+//   - locationName: string | null (optional, <= 200 chars, mutable by owner)
+//   - date: int (optional, >= 0 epoch ms, mutable by owner)
+//   - createdAt: int (optional, >= 0 epoch ms, immutable)
+//   - updatedAt: int (optional, >= 0 epoch ms, mutable by owner)
+//   - goalProgressSnapshot: map | null (optional, allowed snapshot keys only, mutable by owner)
+//       Allowed keys: goalId (string <= 128 | int >= 0 | null), title (string <= 120),
+//                     category (string <= 100), periodType (enum), targetType (enum),
+//                     targetMinutes (int 0..1000000), targetCount (int 0..1000000),
+//                     currentMinutes (int 0..10000000), currentCount (int 0..10000000),
+//                     progressRatio (number 0..1000), status (enum)
+//   - reactions: map<uid, string> (optional, empty map on create, <= 1000 keys;
+//                group members may update only reactions.<auth.uid> as string <= 32 chars)
+//
+// Subcollection: groups/{groupId}/goals
+// Document ID: {goalId} (1..128 chars)
+// Fields:
+//   - id: string (required, == goalId, 1..128 chars, immutable)
+//   - userId: string (required, == creator auth.uid, 1..128 chars, immutable)
+//   - userName: string (optional, <= 100 chars, mutable by owner/group creator)
+//   - title: string (optional, <= 120 chars, mutable by owner/group creator)
+//   - category: string (optional, <= 100 chars, mutable by owner/group creator)
+//   - periodType: string (optional, in ['DAILY', 'WEEKLY', 'MONTHLY', 'CUSTOM'], mutable by owner/group creator)
+//   - periodKey: string (optional, <= 32 chars, immutable)
+//   - startDate: int (optional, >= 0 epoch ms, immutable)
+//   - endDate: int (optional, >= 0 epoch ms and >= startDate when set, immutable)
+//   - targetType: string (optional, in ['DURATION', 'COUNT', 'BOTH'], mutable by owner/group creator)
+//   - targetMinutes: int (optional, 0..1000000, mutable by owner/group creator)
+//   - targetCount: int (optional, 0..1000000, mutable by owner/group creator)
+//   - currentMinutes: int (optional, 0..10000000, mutable by owner/group creator)
+//   - currentCount: int (optional, 0..10000000, mutable by owner/group creator)
+//   - progressRatio: number (optional, 0..1000, mutable by owner/group creator)
+//   - status: string (optional, in ['ACTIVE', 'COMPLETED', 'ARCHIVED'], mutable by owner/group creator)
+//   - createdAt: int (optional, >= 0 epoch ms, immutable)
+//   - updatedAt: int (optional, >= 0 epoch ms, mutable by owner/group creator)
+//
+// ===============================================================
+
 service cloud.firestore {
   match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
     function self(uid) {
-      return request.auth != null && request.auth.uid == uid;
+      return isOwner(uid);
     }
+
+    function isValidUrl(url) {
+      return url is string && (url.matches("^https://.*") || url.matches("^http://.*"));
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalNullableString(data, field, maxLen) {
+      return !(field in data)
+        || data[field] == null
+        || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalIntInRange(data, field, minVal, maxVal) {
+      return !(field in data)
+        || (data[field] is int && data[field] >= minVal && data[field] <= maxVal);
+    }
+
+    function isOptionalNonNegativeInt(data, field) {
+      return !(field in data) || (data[field] is int && data[field] >= 0);
+    }
+
+    // ===============================================================
+    // Domain Validators (called on both create and update)
+    // ===============================================================
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasOnly(['uid', 'email', 'displayName', 'groupId'])
+        && (!('uid' in data) || data.uid == userId)
+        && isOptionalString(data, 'email', 254)
+        && isOptionalString(data, 'displayName', 100)
+        && isOptionalNullableString(data, 'groupId', 128);
+    }
+
+    function isValidFcmToken(data) {
+      return data.keys().hasOnly(['token', 'updatedAt'])
+        && data.keys().hasAll(['token'])
+        && data.token is string
+        && data.token.size() > 0
+        && data.token.size() <= 512
+        && (!('updatedAt' in data) || (data.updatedAt is number && data.updatedAt >= 0));
+    }
+
+    function isValidGoalProgressSnapshot(snap) {
+      return snap == null || (
+        snap is map
+        && snap.size() <= 11
+        && snap.keys().hasOnly([
+          'goalId', 'title', 'category', 'periodType', 'targetType',
+          'targetMinutes', 'targetCount', 'currentMinutes', 'currentCount',
+          'progressRatio', 'status'
+        ])
+        && (!('goalId' in snap)
+          || snap.goalId == null
+          || (snap.goalId is string && snap.goalId.size() <= 128)
+          || (snap.goalId is int && snap.goalId >= 0))
+        && isOptionalString(snap, 'title', 120)
+        && isOptionalString(snap, 'category', 100)
+        && (!('periodType' in snap) || snap.periodType in ['DAILY', 'WEEKLY', 'MONTHLY', 'CUSTOM'])
+        && (!('targetType' in snap) || snap.targetType in ['DURATION', 'COUNT', 'BOTH'])
+        && isOptionalIntInRange(snap, 'targetMinutes', 0, 1000000)
+        && isOptionalIntInRange(snap, 'targetCount', 0, 1000000)
+        && isOptionalIntInRange(snap, 'currentMinutes', 0, 10000000)
+        && isOptionalIntInRange(snap, 'currentCount', 0, 10000000)
+        && (!('progressRatio' in snap)
+          || (snap.progressRatio is number && snap.progressRatio >= 0 && snap.progressRatio <= 1000))
+        && (!('status' in snap) || snap.status in ['ACTIVE', 'COMPLETED', 'ARCHIVED'])
+      );
+    }
+
+    function isValidEntry(data) {
+      return data.keys().hasOnly([
+          'id', 'userId', 'userName', 'category', 'minutes',
+          'durationSeconds', 'entryType', 'count', 'note',
+          'photoUrl', 'locationName', 'date', 'createdAt',
+          'updatedAt', 'goalProgressSnapshot', 'reactions'
+        ])
+        && data.keys().hasAll(['id', 'userId'])
+        && data.id is string && data.id.size() > 0 && data.id.size() <= 128
+        && data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128
+        && isOptionalString(data, 'userName', 100)
+        && isOptionalString(data, 'category', 100)
+        && isOptionalIntInRange(data, 'minutes', 0, 1000000)
+        && isOptionalIntInRange(data, 'durationSeconds', 0, 60000000)
+        && (!('entryType' in data) || data.entryType in ['DURATION', 'COUNT', 'EVENT'])
+        && isOptionalIntInRange(data, 'count', 0, 1000000)
+        && isOptionalString(data, 'note', 2000)
+        && (!('photoUrl' in data)
+          || data.photoUrl == null
+          || (data.photoUrl is string && data.photoUrl.size() <= 2048 && (data.photoUrl == '' || isValidUrl(data.photoUrl))))
+        && isOptionalNullableString(data, 'locationName', 200)
+        && isOptionalNonNegativeInt(data, 'date')
+        && isOptionalNonNegativeInt(data, 'createdAt')
+        && isOptionalNonNegativeInt(data, 'updatedAt')
+        && (!('goalProgressSnapshot' in data) || isValidGoalProgressSnapshot(data.goalProgressSnapshot))
+        && (!('reactions' in data) || (data.reactions is map && data.reactions.size() <= 1000));
+    }
+
+    function isValidGroupGoal(data) {
+      return data.keys().hasOnly([
+          'id', 'userId', 'userName', 'title', 'category',
+          'periodType', 'periodKey', 'startDate', 'endDate',
+          'targetType', 'targetMinutes', 'targetCount',
+          'currentMinutes', 'currentCount', 'progressRatio',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasAll(['id', 'userId'])
+        && data.id is string && data.id.size() > 0 && data.id.size() <= 128
+        && data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128
+        && isOptionalString(data, 'userName', 100)
+        && isOptionalString(data, 'title', 120)
+        && isOptionalString(data, 'category', 100)
+        && (!('periodType' in data) || data.periodType in ['DAILY', 'WEEKLY', 'MONTHLY', 'CUSTOM'])
+        && isOptionalString(data, 'periodKey', 32)
+        && isOptionalNonNegativeInt(data, 'startDate')
+        && isOptionalNonNegativeInt(data, 'endDate')
+        && (!(('startDate' in data) && ('endDate' in data)) || data.endDate == 0 || data.endDate >= data.startDate)
+        && (!('targetType' in data) || data.targetType in ['DURATION', 'COUNT', 'BOTH'])
+        && isOptionalIntInRange(data, 'targetMinutes', 0, 1000000)
+        && isOptionalIntInRange(data, 'targetCount', 0, 1000000)
+        && isOptionalIntInRange(data, 'currentMinutes', 0, 10000000)
+        && isOptionalIntInRange(data, 'currentCount', 0, 10000000)
+        && (!('progressRatio' in data)
+          || (data.progressRatio is number && data.progressRatio >= 0 && data.progressRatio <= 1000))
+        && (!('status' in data) || data.status in ['ACTIVE', 'COMPLETED', 'ARCHIVED'])
+        && isOptionalNonNegativeInt(data, 'createdAt')
+        && isOptionalNonNegativeInt(data, 'updatedAt');
+    }
+
+    // ===============================================================
+    // User Profiles & FCM Tokens (private per user, PII-isolated)
+    // ===============================================================
+
     match /users/{userId} {
-      allow read, write: if self(userId);
+      allow read, delete: if self(userId);
+      allow create: if self(userId) && isValidUserProfile(request.resource.data, userId);
+      allow update: if self(userId)
+        && isValidUserProfile(request.resource.data, userId)
+        && (!('uid' in resource.data) || request.resource.data.uid == resource.data.uid);
+
+      match /fcmTokens/{tokenId} {
+        allow read, delete: if self(userId);
+        allow create, update: if self(userId)
+          && tokenId.size() > 0 && tokenId.size() <= 512
+          && isValidFcmToken(request.resource.data);
+      }
     }
-    // The unlisted document ID is the bearer invite code. Joining needs no read.
+
+    // ===============================================================
+    // Groups (unlisted document ID is the bearer invite code)
+    // ===============================================================
+
     match /groups/{groupId} {
       function onlyMembershipChange() {
         let uid = request.auth.uid;
@@ -18,6 +259,19 @@ service cloud.firestore {
           && ((!(uid in before) && after == before.concat([uid]) && profile.groupId == groupId)
             || (uid in before && after == before.removeAll([uid]) && profile.get('groupId', null) == null));
       }
+
+      function member() {
+        return request.auth != null
+          && exists(/databases/$(database)/documents/groups/$(groupId))
+          && request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.members;
+      }
+
+      function isGroupCreator() {
+        return isAuthenticated()
+          && exists(/databases/$(database)/documents/groups/$(groupId))
+          && self(get(/databases/$(database)/documents/groups/$(groupId)).data.createdBy);
+      }
+
       allow read: if request.auth != null && request.auth.uid in resource.data.members;
       allow create: if self(request.resource.data.createdBy)
         && request.resource.data.groupId == groupId
@@ -25,25 +279,64 @@ service cloud.firestore {
       allow update: if request.auth != null && onlyMembershipChange();
       allow delete: if false;
 
+      // Shared Activity Entries
       match /entries/{entry} {
-        function member() {
-          return request.auth != null && request.auth.uid in
-            get(/databases/$(database)/documents/groups/$(groupId)).data.members;
-        }
         function ownReaction() {
           let next = request.resource.data.reactions;
           return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions'])
+            && next is map
+            && next.size() <= 1000
             && next.diff(resource.data.get('reactions', {})).affectedKeys().hasOnly([request.auth.uid])
-            && next[request.auth.uid] is string && next[request.auth.uid].size() <= 32;
+            && next[request.auth.uid] is string
+            && next[request.auth.uid].size() <= 32;
         }
+
         allow read: if member();
-        allow create: if member() && self(request.resource.data.userId)
-          && request.resource.data.id == entry && request.resource.data.get('reactions', {}) == {};
-        allow update: if member() && (ownReaction() || (self(resource.data.userId)
-          && request.resource.data.diff(resource.data).affectedKeys()
-            .hasOnly(['category', 'minutes', 'note', 'photoUrl', 'userName', 'date'])));
+        allow create: if member()
+          && self(request.resource.data.userId)
+          && request.resource.data.id == entry
+          && request.resource.data.get('reactions', {}) == {}
+          && isValidEntry(request.resource.data);
+        allow update: if member() && (
+          ownReaction()
+          || (
+            self(resource.data.userId)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'category', 'minutes', 'durationSeconds', 'entryType', 'count',
+              'note', 'photoUrl', 'locationName', 'userName', 'date',
+              'updatedAt', 'goalProgressSnapshot'
+            ])
+            && isValidEntry(request.resource.data)
+          )
+        );
         allow delete: if member() && self(resource.data.userId);
       }
+
+      // Shared Group Goals / Challenges
+      match /goals/{goalId} {
+        allow read: if member();
+        allow create: if member()
+          && self(request.resource.data.userId)
+          && request.resource.data.id == goalId
+          && isValidGroupGoal(request.resource.data);
+        allow update: if member()
+          && (self(resource.data.userId) || isGroupCreator())
+          && request.resource.data.userId == resource.data.userId
+          && request.resource.data.id == resource.data.id
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'title', 'category', 'periodType', 'targetType',
+            'targetMinutes', 'targetCount', 'currentMinutes', 'currentCount',
+            'progressRatio', 'status', 'userName', 'updatedAt'
+          ])
+          && isValidGroupGoal(request.resource.data);
+        allow delete: if member()
+          && (self(resource.data.userId) || isGroupCreator());
+      }
+    }
+
+    // Default deny all other paths
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }

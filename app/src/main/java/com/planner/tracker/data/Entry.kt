@@ -1,9 +1,14 @@
 package com.planner.tracker.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
-@Entity(tableName = "entries", indices = [androidx.room.Index(value = ["date"])])
+@Entity(
+    tableName = "entries",
+    indices = [Index(value = ["date"]), Index(value = ["goalId"])]
+)
 data class Entry(
     @PrimaryKey(autoGenerate = true)
     val id: Long = 0,
@@ -22,14 +27,31 @@ data class Entry(
     val latitude: Double? = null,
     val longitude: Double? = null,
     val locationName: String? = null,
-    @androidx.room.ColumnInfo(defaultValue = "''")
+    @ColumnInfo(defaultValue = "''")
     val syncId: String = java.util.UUID.randomUUID().toString(),
-    val legacyId: Long? = null
-)
+    val legacyId: Long? = null,
+    val goalId: Long? = null,
+    val planItemId: Long? = null,
+    @ColumnInfo(defaultValue = "0")
+    val durationSeconds: Int = 0,
+    @ColumnInfo(defaultValue = "0")
+    val updatedAt: Long = 0
+) {
+    val effectiveDurationSeconds: Int
+        get() = if (durationSeconds > 0) durationSeconds else minutes * 60
+}
 
 data class DailyCategoryStat(
     val date: Long,
     val category: String,
+    val totalMinutes: Int,
+    val totalCount: Int
+)
+
+data class DailyCategoryDurationStat(
+    val date: Long,
+    val category: String,
+    val totalSeconds: Int,
     val totalMinutes: Int,
     val totalCount: Int
 )

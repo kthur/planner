@@ -6,10 +6,16 @@ import java.util.Calendar
 class Repository(
     private val entryDao: EntryDao,
     private val goalDao: GoalDao,
-    private val categoryDao: CategoryDao
+    private val categoryDao: CategoryDao,
+    private val planItemDao: PlanItemDao? = null,
+    private val reflectionDao: ReflectionDao? = null,
+    private val templateDao: TemplateDao? = null
 ) {
 
     fun getEntriesByDate(date: Long): Flow<List<Entry>> = entryDao.getEntriesByDate(date)
+
+    fun getEntriesWithSpillover(dayStart: Long, dayEnd: Long): Flow<List<Entry>> =
+        entryDao.getEntriesWithSpillover(dayStart, dayEnd)
 
     fun getEntriesBetween(start: Long, end: Long): Flow<List<Entry>> =
         entryDao.getEntriesBetween(start, end)
@@ -20,13 +26,16 @@ class Repository(
     fun getStatsInRange(start: Long, end: Long): Flow<List<CategoryStat>> =
         entryDao.getStatsInRange(start, end)
 
+    fun getDurationStatsInRange(start: Long, end: Long): Flow<List<CategoryDurationStat>> =
+        entryDao.getDurationStatsInRange(start, end)
+
     fun getCategoryTotalInRange(categoryName: String, start: Long, end: Long): Flow<Int?> =
         entryDao.getCategoryTotalInRange(categoryName, start, end)
 
     fun getDailyStatsInRange(start: Long, end: Long): Flow<List<DailyStat>> =
         entryDao.getDailyStatsInRange(start, end)
 
-    fun getDailyCategoryStatsInRange(start: Long, end: Long): Flow<List<DailyCategoryStat>> =
+    fun getDailyCategoryStatsInRange(start: Long, end: Long): Flow<List<DailyCategoryDurationStat>> =
         entryDao.getDailyCategoryStatsInRange(start, end)
 
     suspend fun insertEntry(entry: Entry): Long = entryDao.insert(entry)
@@ -43,6 +52,13 @@ class Repository(
 
     fun getAllGoals(): Flow<List<Goal>> = goalDao.getAllGoals()
 
+    fun getNonArchivedGoals(): Flow<List<Goal>> = goalDao.getNonArchivedGoals()
+
+    suspend fun getActiveGoalsOnce(): List<Goal> = goalDao.getActiveGoalsOnce()
+
+    fun getGoalsOverlappingRange(rangeStart: Long, rangeEnd: Long, yearMonth: String): Flow<List<Goal>> =
+        goalDao.getGoalsOverlappingRange(rangeStart, rangeEnd, yearMonth)
+
     fun getGoalsByMonth(yearMonth: String): Flow<List<Goal>> = goalDao.getGoalsByMonth(yearMonth)
 
     fun getGoalsByCategory(categoryName: String): Flow<List<Goal>> =
@@ -50,21 +66,36 @@ class Repository(
 
     suspend fun getGoalById(id: Long): Goal? = goalDao.getGoalById(id)
 
-    suspend fun upsertGoal(goal: Goal) = goalDao.upsert(goal)
+    suspend fun upsertGoal(goal: Goal): Long = goalDao.upsert(goal)
 
-    suspend fun deleteGoal(id: Long) = goalDao.deleteById(id)
+    suspend fun archiveGoal(id: Long) = goalDao.archiveById(id)
 
-    fun getAllCategories(): Flow<List<CategoryEntity>> = categoryDao.getAll()
+    suspend fun deleteGoal(id: Long) {
+        entryDao.clearGoalId(id)
+        planItemDao?.clearGoalId(id)
+        templateDao?.clearGoalId(id)
+        goalDao.deleteById(id)
+    }
+
+    fun getActiveCategories(): Flow<List<CategoryEntity>> = categoryDao.getActiveCategories()
+
+    fun getAllCategories(): Flow<List<CategoryEntity>> = categoryDao.getAllCategoriesIncludingArchived()
 
     suspend fun getAllCategoriesOnce(): List<CategoryEntity> = categoryDao.getAllOnce()
+
+    suspend fun getActiveCategoriesOnce(): List<CategoryEntity> = categoryDao.getActiveOnce()
 
     suspend fun getCategoryByName(name: String): CategoryEntity? = categoryDao.getByName(name)
 
     suspend fun upsertCategory(category: CategoryEntity) = categoryDao.upsert(category)
 
-    suspend fun deleteCategory(name: String) = categoryDao.delete(name)
+    suspend fun deleteCategory(name: String) = categoryDao.archive(name)
+
+    suspend fun unarchiveCategory(name: String) = categoryDao.unarchive(name)
 
     fun observeDates(): Flow<List<Long>> = entryDao.observeDates()
+
+    suspend fun getDistinctDatesOnce(): List<Long> = entryDao.getDistinctDatesOnce()
 
     fun getGpsEntries(): Flow<List<Entry>> = entryDao.getGpsEntries()
 

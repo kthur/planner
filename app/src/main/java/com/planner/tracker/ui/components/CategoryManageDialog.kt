@@ -19,13 +19,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.filled.AddCircleOutline
-
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -42,14 +41,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.planner.tracker.data.CategoryEntity
 import com.planner.tracker.ui.theme.Accent
-import com.planner.tracker.ui.theme.CardBackground
-import com.planner.tracker.ui.theme.TextPrimary
-import com.planner.tracker.ui.theme.TextSecondary
 import com.planner.tracker.ui.theme.categoryColorFromHex
 
 private val presetColors = listOf(
@@ -60,13 +58,13 @@ private val presetColors = listOf(
 data class CategoryPreset(val name: String, val colorHex: String)
 
 private val presets = listOf(
-    CategoryPreset("Health", "FF4CAF50"),     // Green
-    CategoryPreset("Mind", "FF2196F3"),       // Blue
-    CategoryPreset("Family", "FFFF9800"),     // Orange
-    CategoryPreset("Language", "FF9C27B0"),   // Purple
-    CategoryPreset("Finance", "FFF44336"),    // Red
-    CategoryPreset("Technology", "FF00BCD4"), // Cyan
-    CategoryPreset("Notes", "FF795548")       // Brown
+    CategoryPreset("Health", "FF4CAF50"),
+    CategoryPreset("Mind", "FF2196F3"),
+    CategoryPreset("Family", "FFFF9800"),
+    CategoryPreset("Language", "FF9C27B0"),
+    CategoryPreset("Finance", "FFF44336"),
+    CategoryPreset("Technology", "FF00BCD4"),
+    CategoryPreset("Notes", "FF795548")
 )
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -75,9 +73,14 @@ fun CategoryManageDialog(
     categories: List<CategoryEntity>,
     onDismiss: () -> Unit,
     onAdd: (String, String, String) -> Unit,
-    onUpdate: (String, String, String, String) -> Unit,
-    onDelete: (String) -> Unit
+    onUpdate: (CategoryEntity) -> Unit,
+    onArchive: (String) -> Unit,
+    onUnarchive: (String) -> Unit,
+    onMoveOrder: (CategoryEntity, Int) -> Unit = { _, _ -> }
 ) {
+    val activeCategories = remember(categories) { categories.filter { !it.isArchived } }
+    val archivedCategories = remember(categories) { categories.filter { it.isArchived } }
+
     var editTarget by remember { mutableStateOf<CategoryEntity?>(null) }
     var editDisplay by remember { mutableStateOf("") }
     var editColor by remember { mutableStateOf(presetColors.first()) }
@@ -85,19 +88,11 @@ fun CategoryManageDialog(
     var isAdding by remember { mutableStateOf(false) }
 
     fun startAdd() {
-        isAdding = true
-        editTarget = null
-        editDisplay = ""
-        editColor = presetColors.first()
-        editEntryType = "DURATION"
+        isAdding = true; editTarget = null; editDisplay = ""; editColor = presetColors.first(); editEntryType = "DURATION"
     }
 
     fun startEdit(cat: CategoryEntity) {
-        isAdding = false
-        editTarget = cat
-        editDisplay = cat.displayName
-        editColor = cat.colorHex
-        editEntryType = cat.entryType
+        isAdding = false; editTarget = cat; editDisplay = cat.displayName; editColor = cat.colorHex; editEntryType = cat.entryType
     }
 
     AlertDialog(
@@ -105,8 +100,9 @@ fun CategoryManageDialog(
         title = { Text("카테고리 관리") },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                categories.forEach { cat ->
-                    val isDefault = cat.isDefault
+                Text("활성 카테고리", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(4.dp))
+                activeCategories.forEachIndexed { idx, cat ->
                     val color = categoryColorFromHex(cat.colorHex)
                     Card(
                         shape = RoundedCornerShape(8.dp),
@@ -114,32 +110,50 @@ fun CategoryManageDialog(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Box(Modifier.size(10.dp).clip(CircleShape).background(color))
                             Spacer(Modifier.size(8.dp))
                             Text(text = cat.displayName, modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.onBackground)
-                            Spacer(Modifier.size(6.dp))
-                            val typeBadge = when (cat.entryType) {
-                                "COUNT" -> "#회"
-                                "BOTH" -> "⏱/#"
-                                else -> "⏱"
+                            IconButton(enabled = idx > 0, onClick = { onMoveOrder(cat, -1) }, modifier = Modifier.size(28.dp)) {
+                                Icon(Icons.Default.ArrowUpward, contentDescription = "위로", modifier = Modifier.size(15.dp))
                             }
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(color.copy(alpha = 0.15f))
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                            ) {
-                                Text(text = typeBadge, color = color, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                            IconButton(enabled = idx < activeCategories.lastIndex, onClick = { onMoveOrder(cat, 1) }, modifier = Modifier.size(28.dp)) {
+                                Icon(Icons.Default.ArrowDownward, contentDescription = "아래로", modifier = Modifier.size(15.dp))
                             }
-                            if (!isDefault) {
-                                IconButton(onClick = { startEdit(cat) }, modifier = Modifier.size(32.dp)) {
-                                    Icon(Icons.Default.Edit, contentDescription = "수정", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                            if (!cat.isDefault) {
+                                IconButton(onClick = { startEdit(cat) }, modifier = Modifier.size(28.dp)) {
+                                    Icon(Icons.Default.Edit, contentDescription = "수정", modifier = Modifier.size(16.dp))
                                 }
-                                IconButton(onClick = { onDelete(cat.name) }, modifier = Modifier.size(32.dp)) {
-                                    Icon(Icons.Default.Delete, contentDescription = "삭제", tint = Accent, modifier = Modifier.size(18.dp))
+                                IconButton(onClick = { onArchive(cat.name) }, modifier = Modifier.size(28.dp)) {
+                                    Icon(Icons.Default.Archive, contentDescription = "보관", tint = Accent, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (archivedCategories.isNotEmpty()) {
+                    Spacer(Modifier.height(12.dp))
+                    Text("보관된 카테고리 (통계·지도에 유지됨)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(4.dp))
+                    archivedCategories.forEach { cat ->
+                        val color = categoryColorFromHex(cat.colorHex)
+                        Card(
+                            shape = RoundedCornerShape(8.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp).alpha(0.75f)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(Modifier.size(10.dp).clip(CircleShape).background(color))
+                                Spacer(Modifier.size(8.dp))
+                                Text(text = cat.displayName, modifier = Modifier.weight(1f))
+                                IconButton(onClick = { onUnarchive(cat.name) }, modifier = Modifier.size(28.dp)) {
+                                    Icon(Icons.Default.Unarchive, contentDescription = "복구", tint = Color(0xFF4CAF50), modifier = Modifier.size(18.dp))
                                 }
                             }
                         }
@@ -147,44 +161,24 @@ fun CategoryManageDialog(
                 }
 
                 Spacer(Modifier.height(12.dp))
-
                 if (editTarget != null || isAdding) {
                     if (isAdding) {
-                        Text("프리셋 선택", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                        Text("프리셋 선택", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                         Spacer(Modifier.height(4.dp))
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             presets.forEach { preset ->
                                 val isSelected = editDisplay == preset.name && editColor == preset.colorHex
                                 Row(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(16.dp))
-                                        .background(
-                                            if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
-                                            else MaterialTheme.colorScheme.surfaceVariant
-                                        )
-                                        .clickable {
-                                            editDisplay = preset.name
-                                            editColor = preset.colorHex
-                                        }
-                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                        .background(if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant)
+                                        .clickable { editDisplay = preset.name; editColor = preset.colorHex }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(10.dp)
-                                            .clip(CircleShape)
-                                            .background(categoryColorFromHex(preset.colorHex))
-                                    )
-                                    Spacer(Modifier.size(6.dp))
-                                    Text(
-                                        text = preset.name,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                    Box(Modifier.size(8.dp).clip(CircleShape).background(categoryColorFromHex(preset.colorHex)))
+                                    Spacer(Modifier.size(5.dp))
+                                    Text(preset.name, style = MaterialTheme.typography.bodySmall)
                                 }
                             }
                         }
@@ -193,78 +187,54 @@ fun CategoryManageDialog(
                     OutlinedTextField(
                         value = editDisplay,
                         onValueChange = { editDisplay = it },
-                        label = { Text("표시 이름 (예: 새 카테고리)") },
+                        label = { Text("표시 이름") },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true
                     )
                     Spacer(Modifier.height(8.dp))
-                    Text("색상 선택", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.height(4.dp))
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         presetColors.forEach { hex ->
                             val isSelected = hex == editColor
-                            val c = categoryColorFromHex(hex)
-                            IconButton(
-                                onClick = { editColor = hex },
-                                modifier = Modifier.size(36.dp)
-                            ) {
+                            IconButton(onClick = { editColor = hex }, modifier = Modifier.size(32.dp)) {
                                 Box(
-                                    modifier = Modifier.size(if (isSelected) 28.dp else 24.dp)
-                                        .clip(CircleShape)
-                                        .background(c),
+                                    modifier = Modifier.size(if (isSelected) 26.dp else 22.dp).clip(CircleShape).background(categoryColorFromHex(hex)),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    if (isSelected) {
-                                        Icon(Icons.Default.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                                    }
+                                    if (isSelected) Icon(Icons.Default.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
                                 }
                             }
                         }
                     }
-                    Spacer(Modifier.height(12.dp))
-                    Text("기록 방식", color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Medium)
-                    Spacer(Modifier.height(4.dp))
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("DURATION" to "⏱ 시간 기록", "COUNT" to "# 회 기록", "BOTH" to "⏱/# 둘 다").forEach { (type, label) ->
+                    Spacer(Modifier.height(8.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("DURATION" to "⏱ 시간", "COUNT" to "# 횟수", "BOTH" to "⏱/# 둘 다").forEach { (type, label) ->
                             val isSelected = editEntryType == type
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(16.dp))
                                     .background(if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant)
                                     .clickable { editEntryType = type }
-                                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                                    .padding(horizontal = 12.dp, vertical = 6.dp)
                             ) {
-                                Text(
-                                    text = label,
-                                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
+                                Text(label, style = MaterialTheme.typography.bodySmall, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal)
                             }
                         }
                     }
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(8.dp))
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        TextButton(onClick = { editTarget = null; isAdding = false }) {
-                            Text("취소")
-                        }
-                        TextButton(
-                            onClick = {
-                                if (editDisplay.isNotBlank()) {
-                                    if (isAdding) onAdd(editDisplay, editColor, editEntryType)
-                                    else editTarget?.let { onUpdate(it.name, editDisplay, editColor, editEntryType) }
-                                    editTarget = null; isAdding = false
+                        TextButton(onClick = { editTarget = null; isAdding = false }) { Text("취소") }
+                        TextButton(onClick = {
+                            if (editDisplay.isNotBlank()) {
+                                if (isAdding) onAdd(editDisplay.trim(), editColor, editEntryType)
+                                else editTarget?.let {
+                                    onUpdate(it.copy(displayName = editDisplay.trim(), colorHex = editColor, entryType = editEntryType))
                                 }
+                                editTarget = null; isAdding = false
                             }
-                        ) {
-                            Text("저장")
-                        }
+                        }) { Text("저장") }
                     }
                 } else {
-                    TextButton(
-                        onClick = { startAdd() },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
+                    TextButton(onClick = { startAdd() }, modifier = Modifier.fillMaxWidth()) {
                         Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.size(4.dp))
                         Text("새 카테고리 추가")
@@ -272,10 +242,6 @@ fun CategoryManageDialog(
                 }
             }
         },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("닫기")
-            }
-        }
+        confirmButton = { TextButton(onClick = onDismiss) { Text("닫기") } }
     )
 }

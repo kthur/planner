@@ -2,12 +2,58 @@ package com.planner.tracker.data
 
 import org.json.JSONArray
 import org.json.JSONObject
+import org.json.JSONTokener
+import java.util.UUID
+
+data class BackupDataV3(
+    val categories: List<CategoryEntity> = emptyList(),
+    val goals: List<Goal> = emptyList(),
+    val templates: List<Template> = emptyList(),
+    val entries: List<Entry> = emptyList(),
+    val planItems: List<PlanItem> = emptyList(),
+    val reflections: List<Reflection> = emptyList()
+)
 
 internal object BackupCodec {
     fun encode(entries: List<Entry>, allGoals: List<Goal>): String {
-        val entriesArray = JSONArray()
+        val root = JSONObject().apply {
+            put("version", 2)
+            put("entries", encodeEntries(entries, includeV3Fields = false))
+            put("goals", encodeGoals(allGoals, includeV3Fields = false))
+        }
+        return root.toString(2)
+    }
+
+    fun encodeV3(data: BackupDataV3): String {
+        val root = JSONObject().apply {
+            put("version", 3)
+            put("categories", encodeCategories(data.categories))
+            put("goals", encodeGoals(data.goals, includeV3Fields = true))
+            put("templates", encodeTemplates(data.templates))
+            put("entries", encodeEntries(data.entries, includeV3Fields = true))
+            put("planItems", encodePlanItems(data.planItems))
+            put("reflections", encodeReflections(data.reflections))
+        }
+        return root.toString(2)
+    }
+
+    private fun encodeCategories(categories: List<CategoryEntity>): JSONArray = JSONArray().apply {
+        categories.forEach { c ->
+            put(JSONObject().apply {
+                put("name", c.name)
+                put("displayName", c.displayName)
+                put("colorHex", c.colorHex)
+                put("isDefault", c.isDefault)
+                put("entryType", c.entryType)
+                put("sortOrder", c.sortOrder)
+                put("isArchived", c.isArchived)
+            })
+        }
+    }
+
+    private fun encodeEntries(entries: List<Entry>, includeV3Fields: Boolean): JSONArray = JSONArray().apply {
         entries.forEach { e ->
-            val obj = JSONObject().apply {
+            put(JSONObject().apply {
                 put("id", e.id)
                 put("syncId", e.syncId)
                 put("legacyId", e.legacyId ?: JSONObject.NULL)
@@ -19,17 +65,23 @@ internal object BackupCodec {
                 put("endTime", e.endTime)
                 put("entryType", e.entryType)
                 put("count", e.count)
-                if (e.photoUri != null) put("photoUri", e.photoUri) else put("photoUri", JSONObject.NULL)
-                if (e.latitude != null) put("latitude", e.latitude) else put("latitude", JSONObject.NULL)
-                if (e.longitude != null) put("longitude", e.longitude) else put("longitude", JSONObject.NULL)
-                if (e.locationName != null) put("locationName", e.locationName) else put("locationName", JSONObject.NULL)
-            }
-            entriesArray.put(obj)
+                put("photoUri", e.photoUri ?: JSONObject.NULL)
+                put("latitude", e.latitude ?: JSONObject.NULL)
+                put("longitude", e.longitude ?: JSONObject.NULL)
+                put("locationName", e.locationName ?: JSONObject.NULL)
+                if (includeV3Fields) {
+                    put("goalId", e.goalId ?: JSONObject.NULL)
+                    put("planItemId", e.planItemId ?: JSONObject.NULL)
+                    put("durationSeconds", e.effectiveDurationSeconds)
+                    put("updatedAt", e.updatedAt)
+                }
+            })
         }
+    }
 
-        val goalsArray = JSONArray()
+    private fun encodeGoals(allGoals: List<Goal>, includeV3Fields: Boolean): JSONArray = JSONArray().apply {
         allGoals.forEach { g ->
-            val obj = JSONObject().apply {
+            put(JSONObject().apply {
                 put("id", g.id)
                 put("yearMonth", g.yearMonth)
                 put("category", g.category)
@@ -39,16 +91,76 @@ internal object BackupCodec {
                 put("periodType", g.periodType)
                 put("deadline", g.deadline)
                 put("isCompleted", g.isCompleted)
-            }
-            goalsArray.put(obj)
+                if (includeV3Fields) {
+                    put("title", g.title)
+                    put("periodKey", g.periodKey)
+                    put("startDate", g.startDate)
+                    put("endDate", g.endDate)
+                    put("targetType", g.targetType)
+                    put("autoComplete", g.autoComplete)
+                    put("status", g.status)
+                    put("completedAt", g.completedAt ?: JSONObject.NULL)
+                    put("createdAt", g.createdAt)
+                }
+            })
         }
+    }
 
-        val root = JSONObject().apply {
-            put("version", 2)
-            put("entries", entriesArray)
-            put("goals", goalsArray)
+    private fun encodeTemplates(templates: List<Template>): JSONArray = JSONArray().apply {
+        templates.forEach { t ->
+            put(JSONObject().apply {
+                put("id", t.id)
+                put("name", t.name)
+                put("category", t.category)
+                put("note", t.note)
+                put("durationMinutes", t.durationMinutes)
+                put("entryType", t.entryType)
+                put("defaultCount", t.defaultCount)
+                put("locationName", t.locationName ?: JSONObject.NULL)
+                put("latitude", t.latitude ?: JSONObject.NULL)
+                put("longitude", t.longitude ?: JSONObject.NULL)
+                put("goalId", t.goalId ?: JSONObject.NULL)
+                put("sortOrder", t.sortOrder)
+                put("usageCount", t.usageCount)
+                put("createdAt", t.createdAt)
+            })
         }
-        return root.toString(2)
+    }
+
+    private fun encodePlanItems(items: List<PlanItem>): JSONArray = JSONArray().apply {
+        items.forEach { p ->
+            put(JSONObject().apply {
+                put("id", p.id)
+                put("date", p.date)
+                put("goalId", p.goalId ?: JSONObject.NULL)
+                put("category", p.category)
+                put("title", p.title)
+                put("plannedMinutes", p.plannedMinutes)
+                put("plannedCount", p.plannedCount)
+                put("scheduledStartTime", p.scheduledStartTime ?: JSONObject.NULL)
+                put("scheduledEndTime", p.scheduledEndTime ?: JSONObject.NULL)
+                put("status", p.status)
+                put("linkedEntryId", p.linkedEntryId ?: JSONObject.NULL)
+                put("sortOrder", p.sortOrder)
+                put("createdAt", p.createdAt)
+            })
+        }
+    }
+
+    private fun encodeReflections(reflections: List<Reflection>): JSONArray = JSONArray().apply {
+        reflections.forEach { r ->
+            put(JSONObject().apply {
+                put("id", r.id)
+                put("periodType", r.periodType)
+                put("periodKey", r.periodKey)
+                put("rating", r.rating)
+                put("wins", r.wins)
+                put("blockers", r.blockers)
+                put("nextAction", r.nextAction)
+                put("createdAt", r.createdAt)
+                put("updatedAt", r.updatedAt)
+            })
+        }
     }
 
     private fun JSONObject.number(key: String, default: Long? = null): Long {
@@ -56,6 +168,11 @@ internal object BackupCodec {
         val value = get(key)
         require(value is Int || value is Long) { "정수 형식 오류 ($key)" }
         return (value as Number).toLong()
+    }
+
+    private fun JSONObject.nullableNumber(key: String): Long? {
+        if (!has(key) || isNull(key)) return null
+        return number(key)
     }
 
     private fun JSONObject.quantity(key: String, default: Long? = null): Int {
@@ -69,68 +186,228 @@ internal object BackupCodec {
         return get(key) as? String ?: error("문자열 형식 오류 ($key)")
     }
 
+    private fun JSONObject.nullableText(key: String): String? {
+        if (!has(key) || isNull(key)) return null
+        return text(key)
+    }
+
+    private fun JSONObject.bool(key: String, default: Boolean): Boolean {
+        if (!has(key) || isNull(key)) return default
+        return get(key) as? Boolean ?: error("불리언 형식 오류 ($key)")
+    }
+
     private fun JSONObject.coordinate(key: String, limit: Double): Double? {
-        if (isNull(key)) return null
+        if (!has(key) || isNull(key)) return null
         val n = (get(key) as? Number)?.toDouble() ?: error("좌표 오류")
         require(n in -limit..limit)
         return n
     }
 
+    private fun validatePhotoUri(file: String?) {
+        require(file == null || Regex("[A-Za-z0-9_-]+[.](jpg|jpeg|png|webp)", RegexOption.IGNORE_CASE).matches(file)) {
+            "유효하지 않은 사진 경로"
+        }
+    }
+
     fun decode(json: String): Pair<List<Entry>, List<Goal>> {
-        val parser = org.json.JSONTokener(json)
+        val data = decodeInternal(json, maxSupportedVersion = 3L, keepV2Defaults = true)
+        return data.entries to data.goals
+    }
+
+    fun decodeV3(json: String): BackupDataV3 {
+        return decodeInternal(json, maxSupportedVersion = 3L, keepV2Defaults = false)
+    }
+
+    private fun decodeInternal(json: String, maxSupportedVersion: Long, keepV2Defaults: Boolean): BackupDataV3 {
+        val parser = JSONTokener(json)
         val root = parser.nextValue() as JSONObject
         require(parser.nextClean() == '\u0000')
         val version = root.number("version", 1)
-        require(version in 1L..2L) { "지원하지 않는 백업 버전" }
+        require(version in 1L..maxSupportedVersion) { "지원하지 않는 백업 버전" }
+
         val entriesArray = root.getJSONArray("entries")
         val entries = List(entriesArray.length()) { i ->
             val obj = entriesArray.getJSONObject(i)
-            val key = if (version == 1L) java.util.UUID.randomUUID().toString() else obj.text("syncId")
-            require(Regex("[a-f0-9]{32}|[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}").matches(key))
-            val file = if (obj.isNull("photoUri")) null else obj.text("photoUri").ifEmpty { null }
-            require(file == null || Regex("[A-Za-z0-9_-]+[.](jpg|jpeg|png|webp)", RegexOption.IGNORE_CASE).matches(file))
+            val key = if (version == 1L) UUID.randomUUID().toString() else obj.text("syncId")
+            require(Regex("[a-f0-9]{32}|[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}").matches(key)) { "잘못된 syncId" }
+            val file = obj.nullableText("photoUri")?.ifEmpty { null }
+            validatePhotoUri(file)
+            val mins = obj.quantity("minutes")
+            val durSec = if (version >= 3L && obj.has("durationSeconds") && !obj.isNull("durationSeconds")) {
+                obj.quantity("durationSeconds")
+            } else {
+                if (keepV2Defaults && version < 3L) 0 else mins * 60
+            }
+            val startTime = obj.number("startTime", 0L)
+            val endTime = obj.number("endTime", 0L)
+            val date = obj.number("date")
             Entry(
                 syncId = key,
                 legacyId = if (version == 1L || obj.isNull("legacyId")) null else obj.number("legacyId"),
                 id = obj.number("id"),
-                date = obj.number("date"),
+                date = date,
                 category = obj.text("category"),
-                minutes = obj.quantity("minutes"),
+                minutes = mins,
                 note = obj.text("note", ""),
-                startTime = obj.number("startTime", 0L),
-                endTime = obj.number("endTime", 0L),
+                startTime = startTime,
+                endTime = endTime,
                 entryType = obj.text("entryType", "DURATION"),
                 count = obj.quantity("count", 0),
                 photoUri = file,
                 latitude = obj.coordinate("latitude", 90.0),
                 longitude = obj.coordinate("longitude", 180.0),
-                locationName = if (obj.isNull("locationName")) null else obj.text("locationName")
+                locationName = obj.nullableText("locationName"),
+                goalId = if (version >= 3L) obj.nullableNumber("goalId") else null,
+                planItemId = if (version >= 3L) obj.nullableNumber("planItemId") else null,
+                durationSeconds = durSec,
+                updatedAt = if (version >= 3L) obj.number("updatedAt", 0L) else 0L
             ).also {
                 require(it.id > 0 && it.id < Long.MAX_VALUE && it.category.isNotBlank())
                 require(it.legacyId == null || it.legacyId == it.id)
             }
         }
-        val array = if (version == 1L && !root.has("goals")) JSONArray() else root.getJSONArray("goals")
-        val goals = List(array.length()) { i ->
-            val obj = array.getJSONObject(i)
+
+        val goalsArray = if (version == 1L && !root.has("goals")) JSONArray() else root.getJSONArray("goals")
+        val goals = List(goalsArray.length()) { i ->
+            val obj = goalsArray.getJSONObject(i)
+            val ym = obj.text("yearMonth", "")
+            val periodType = obj.text("periodType", "MONTHLY")
+            val targetMin = obj.quantity("targetMinutes", 0)
+            val targetCnt = obj.quantity("targetCount", 0)
+            val desc = obj.text("description", "")
+            val isCompleted = obj.bool("isCompleted", false)
+            val inferredTargetType = when {
+                targetMin > 0 && targetCnt > 0 -> "BOTH"
+                targetCnt > 0 && targetMin == 0 -> "COUNT"
+                else -> "DURATION"
+            }
             Goal(
                 id = obj.number("id"),
-                yearMonth = obj.text("yearMonth"),
+                yearMonth = ym,
                 category = obj.text("category"),
-                description = obj.text("description", ""),
-                targetMinutes = obj.quantity("targetMinutes", 0),
-                targetCount = obj.quantity("targetCount", 0),
-                periodType = obj.text("periodType", "MONTHLY"),
+                description = desc,
+                targetMinutes = targetMin,
+                targetCount = targetCnt,
+                periodType = periodType,
                 deadline = obj.number("deadline", 0L),
-                isCompleted = if (obj.has("isCompleted")) obj.get("isCompleted") as Boolean else false
+                isCompleted = isCompleted,
+                title = if (version >= 3L) obj.text("title", desc) else "",
+                periodKey = if (version >= 3L) obj.text("periodKey", if (periodType == "MONTHLY") ym else "") else "",
+                startDate = if (version >= 3L) obj.number("startDate", 0L) else 0L,
+                endDate = if (version >= 3L) obj.number("endDate", 0L) else 0L,
+                targetType = if (version >= 3L) obj.text("targetType", inferredTargetType) else "DURATION",
+                autoComplete = if (version >= 3L) obj.bool("autoComplete", true) else true,
+                status = if (version >= 3L) obj.text("status", if (isCompleted) "COMPLETED" else "ACTIVE") else "ACTIVE",
+                completedAt = if (version >= 3L) obj.nullableNumber("completedAt") else null,
+                createdAt = if (version >= 3L) obj.number("createdAt", 0L) else 0L
             ).also {
                 require(it.id > 0 && it.id < Long.MAX_VALUE && it.category.isNotBlank())
             }
         }
+
+        val categories = if (version >= 3L && root.has("categories")) {
+            val arr = root.getJSONArray("categories")
+            List(arr.length()) { i ->
+                val obj = arr.getJSONObject(i)
+                CategoryEntity(
+                    name = obj.text("name"),
+                    displayName = obj.text("displayName"),
+                    colorHex = obj.text("colorHex"),
+                    isDefault = obj.bool("isDefault", false),
+                    entryType = obj.text("entryType", "DURATION"),
+                    sortOrder = obj.quantity("sortOrder", 0),
+                    isArchived = obj.bool("isArchived", false)
+                ).also {
+                    require(it.name.isNotBlank() && it.displayName.isNotBlank())
+                }
+            }
+        } else emptyList()
+
+        val templates = if (version >= 3L && root.has("templates")) {
+            val arr = root.getJSONArray("templates")
+            List(arr.length()) { i ->
+                val obj = arr.getJSONObject(i)
+                Template(
+                    id = obj.number("id"),
+                    name = obj.text("name"),
+                    category = obj.text("category"),
+                    note = obj.text("note", ""),
+                    durationMinutes = obj.quantity("durationMinutes", 0),
+                    entryType = obj.text("entryType", "DURATION"),
+                    defaultCount = obj.quantity("defaultCount", 1),
+                    locationName = obj.nullableText("locationName"),
+                    latitude = obj.coordinate("latitude", 90.0),
+                    longitude = obj.coordinate("longitude", 180.0),
+                    goalId = obj.nullableNumber("goalId"),
+                    sortOrder = obj.quantity("sortOrder", 0),
+                    usageCount = obj.quantity("usageCount", 0),
+                    createdAt = obj.number("createdAt", 0L)
+                ).also {
+                    require(it.id > 0 && it.id < Long.MAX_VALUE && it.category.isNotBlank())
+                }
+            }
+        } else emptyList()
+
+        val planItems = if (version >= 3L && root.has("planItems")) {
+            val arr = root.getJSONArray("planItems")
+            List(arr.length()) { i ->
+                val obj = arr.getJSONObject(i)
+                PlanItem(
+                    id = obj.number("id"),
+                    date = obj.number("date"),
+                    goalId = obj.nullableNumber("goalId"),
+                    category = obj.text("category"),
+                    title = obj.text("title"),
+                    plannedMinutes = obj.quantity("plannedMinutes", 0),
+                    plannedCount = obj.quantity("plannedCount", 0),
+                    scheduledStartTime = obj.nullableNumber("scheduledStartTime"),
+                    scheduledEndTime = obj.nullableNumber("scheduledEndTime"),
+                    status = obj.text("status", "PENDING"),
+                    linkedEntryId = obj.nullableNumber("linkedEntryId"),
+                    sortOrder = obj.quantity("sortOrder", 0),
+                    createdAt = obj.number("createdAt", 0L)
+                ).also {
+                    require(it.id > 0 && it.id < Long.MAX_VALUE && it.category.isNotBlank())
+                }
+            }
+        } else emptyList()
+
+        val reflections = if (version >= 3L && root.has("reflections")) {
+            val arr = root.getJSONArray("reflections")
+            List(arr.length()) { i ->
+                val obj = arr.getJSONObject(i)
+                Reflection(
+                    id = obj.number("id"),
+                    periodType = obj.text("periodType"),
+                    periodKey = obj.text("periodKey"),
+                    rating = obj.quantity("rating", 3).coerceIn(1, 5),
+                    wins = obj.text("wins", ""),
+                    blockers = obj.text("blockers", ""),
+                    nextAction = obj.text("nextAction", ""),
+                    createdAt = obj.number("createdAt", 0L),
+                    updatedAt = obj.number("updatedAt", 0L)
+                ).also {
+                    require(it.id > 0 && it.id < Long.MAX_VALUE && it.periodType.isNotBlank() && it.periodKey.isNotBlank())
+                }
+            }
+        } else emptyList()
+
         require(entries.map { it.syncId }.toSet().size == entries.size) { "중복 동기화 ID" }
         require(entries.map { it.id }.toSet().size == entries.size && goals.map { it.id }.toSet().size == goals.size) {
             "백업 내 중복 ID"
         }
-        return entries to goals
+        require(templates.map { it.id }.toSet().size == templates.size) { "백업 내 중복 템플릿 ID" }
+        require(planItems.map { it.id }.toSet().size == planItems.size) { "백업 내 중복 계획 ID" }
+        require(reflections.map { it.id }.toSet().size == reflections.size) { "백업 내 중복 회고 ID" }
+        require(categories.map { it.name }.toSet().size == categories.size) { "백업 내 중복 카테고리" }
+
+        return BackupDataV3(
+            categories = categories,
+            goals = goals,
+            templates = templates,
+            entries = entries,
+            planItems = planItems,
+            reflections = reflections
+        )
     }
 }

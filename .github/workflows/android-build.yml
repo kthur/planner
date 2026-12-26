@@ -45,8 +45,16 @@ jobs:
             echo "::warning::ANDROID_KEYSTORE_BASE64 secret is not set. Falling back to ephemeral debug keystore (in-place APK updates will fail until configured)."
           fi
 
-      - name: Build with Gradle
-        run: ./gradlew assembleDebug
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run Date Index Check
+        run: node tests/date-index.mjs
+
+      - name: Test and Build with Gradle
+        run: ./gradlew testDebugUnitTest assembleDebug
 
       - name: Upload Handheld Debug APK
         uses: actions/upload-artifact@v4

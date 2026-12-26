@@ -7,21 +7,20 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
 import com.google.firebase.storage.FirebaseStorage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
-import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.tasks.await
 import java.util.UUID
 import kotlin.coroutines.resume
-import kotlinx.coroutines.suspendCancellableCoroutine
 
 object CloudService {
     val auth: FirebaseAuth by lazy { FirebaseAuth.getInstance() }
     val firestore: FirebaseFirestore by lazy { FirebaseFirestore.getInstance() }
     val storage: FirebaseStorage by lazy { FirebaseStorage.getInstance() }
 
-    // User profile data
     data class UserProfile(
         val uid: String = "",
         val email: String = "",
@@ -29,7 +28,6 @@ object CloudService {
         val groupId: String? = null
     )
 
-    // Group info data
     data class GroupInfo(
         val groupId: String = "",
         val name: String = "",
@@ -38,22 +36,46 @@ object CloudService {
         val members: List<String> = emptyList()
     )
 
-    // Shared Entry (represented on Firestore)
     data class SharedEntry(
         val id: String = "",
         val category: String = "",
         val minutes: Int = 0,
+        val durationSeconds: Int = 0,
+        val entryType: String = "DURATION",
+        val count: Int = 0,
         val note: String = "",
         val photoUrl: String? = null,
         val userId: String = "",
         val userName: String = "",
         val date: Long = 0,
         val createdAt: Long = 0,
+        val updatedAt: Long = 0,
         val locationName: String? = null,
+        val goalProgressSnapshot: Map<String, Any>? = null,
         val reactions: Map<String, String> = emptyMap()
     )
 
-    // Auth Flows
+    data class SharedGoal(
+        val id: String = "",
+        val userId: String = "",
+        val userName: String = "",
+        val title: String = "",
+        val category: String = "",
+        val periodType: String = "WEEKLY",
+        val periodKey: String = "",
+        val startDate: Long = 0L,
+        val endDate: Long = 0L,
+        val targetType: String = "DURATION",
+        val targetMinutes: Int = 0,
+        val targetCount: Int = 0,
+        val currentMinutes: Int = 0,
+        val currentCount: Int = 0,
+        val progressRatio: Double = 0.0,
+        val status: String = "ACTIVE",
+        val createdAt: Long = 0L,
+        val updatedAt: Long = 0L
+    )
+
     fun getAuthStateFlow(): Flow<FirebaseUser?> = callbackFlow {
         val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
             trySend(firebaseAuth.currentUser)
@@ -62,7 +84,6 @@ object CloudService {
         awaitClose { auth.removeAuthStateListener(listener) }
     }
 
-    // Get User Profile
     fun getUserProfileFlow(uid: String): Flow<UserProfile?> = callbackFlow {
         val docRef = firestore.collection("users").document(uid)
         val registration = docRef.addSnapshotListener { snapshot, error ->
@@ -71,8 +92,7 @@ object CloudService {
                 return@addSnapshotListener
             }
             if (snapshot != null && snapshot.exists()) {
-                val profile = snapshot.toObject(UserProfile::class.java)
-                trySend(profile)
+                trySend(snapshot.toObject(UserProfile::class.java))
             } else {
                 trySend(null)
             }
@@ -80,7 +100,6 @@ object CloudService {
         awaitClose { registration.remove() }
     }
 
-    // Register
     suspend fun registerUser(email: String, password: String, displayName: String): Result<FirebaseUser> {
         return try {
             val authResult = suspendCancellableCoroutine<Result<FirebaseUser>> { continuation ->
@@ -100,7 +119,6 @@ object CloudService {
             }
             if (authResult.isSuccess) {
                 val user = authResult.getOrThrow()
-                // Save user profile to Firestore
                 suspendCancellableCoroutine<Result<FirebaseUser>> { continuation ->
                     val profile = UserProfile(uid = user.uid, email = email, displayName = displayName)
                     firestore.collection("users").document(user.uid).set(profile)
@@ -120,9 +138,8 @@ object CloudService {
         }
     }
 
-    // Login
     suspend fun loginUser(email: String, password: String): Result<FirebaseUser> {
-        return suspendCancellableCoroutine<Result<FirebaseUser>> { continuation ->
+        return suspendCancellableCoroutine { continuation ->
             auth.signInWithEmailAndPassword(email, password)
                 .addOnCompleteListener { task ->
                     if (task.isSuccessful) {
@@ -139,12 +156,26 @@ object CloudService {
         }
     }
 
-    // Logout
     fun logout() {
         auth.signOut()
     }
 
-    // Create Group
+    suspend fun saveFcmToken(uid: String, token: String): Result<Unit> = try {
+        val cleanToken = token.trim()
+        if (cleanToken.isNotEmpty() && cleanToken.length <= 512) {
+            val tokenDocId = cleanToken.hashCode().toUInt().toString(16) + "_" + cleanToken.takeLast(12).filter { it.isLetterOrDigit() }
+            firestore.collection("users").document(uid)
+                .collection("fcmTokens").document(tokenDocId.take(128))
+                .set(mapOf("token" to cleanToken, "updatedAt" to System.currentTimeMillis()))
+                .await()
+        }
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
     suspend fun createGroup(groupName: String, userId: String): Result<String> {
         val code = "GP-" + UUID.randomUUID().toString().replace("-", "").uppercase()
         val group = GroupInfo(code, groupName, userId, System.currentTimeMillis(), listOf(userId))
@@ -162,7 +193,6 @@ object CloudService {
     suspend fun leaveGroup(userId: String, groupCode: String): Result<Unit> =
         changeMembership(groupCode, userId, leave = true).map { Unit }
 
-    // An invite permits a blind self-join. Never expose group details before joining.
     private suspend fun changeMembership(
         code: String, uid: String, create: GroupInfo? = null, leave: Boolean = false
     ): Result<String> = try {
@@ -189,9 +219,21 @@ object CloudService {
         return ref.downloadUrl.await().toString()
     }
 
-    // Existing numeric IDs are used only when the legacy document belongs to this user.
-    suspend fun writeEntry(groupId: String, uid: String, name: String, entry: Entry, delete: Boolean = false) {
+    suspend fun writeEntry(
+        groupId: String,
+        uid: String,
+        name: String,
+        entry: Entry,
+        delete: Boolean = false,
+        shareLocation: Boolean = true,
+        goalProgressSnapshot: Map<String, Any>? = null
+    ) {
         val entries = firestore.collection("groups").document(groupId).collection("entries")
+        val now = System.currentTimeMillis()
+        val locName = if (shareLocation) entry.locationName?.takeIf { it.isNotBlank() }?.take(200) else null
+        val durationSec = entry.effectiveDurationSeconds.coerceIn(0, 60_000_000)
+        val entryTypeSafe = if (entry.entryType in setOf("DURATION", "COUNT", "EVENT")) entry.entryType else "DURATION"
+        val updatedAtSafe = if (entry.updatedAt > 0L) entry.updatedAt else now
         firestore.runTransaction { tx ->
             val legacy = entry.legacyId?.let { tx.get(entries.document(it.toString())) }
             val current = legacy?.takeIf { it.getString("userId") == uid }
@@ -199,24 +241,47 @@ object CloudService {
             if (delete) {
                 if (current.exists()) tx.delete(current.reference)
             } else if (current.exists()) {
-                tx.update(current.reference, mapOf(
-                    "category" to entry.category, "minutes" to entry.minutes,
-                    "note" to entry.note, "photoUrl" to entry.photoUrl,
-                    "userName" to name, "date" to entry.date
-                ))
+                val updates = mutableMapOf<String, Any?>(
+                    "category" to entry.category.take(100),
+                    "minutes" to entry.minutes.coerceIn(0, 1_000_000),
+                    "durationSeconds" to durationSec,
+                    "entryType" to entryTypeSafe,
+                    "count" to entry.count.coerceIn(0, 1_000_000),
+                    "note" to entry.note.take(2000),
+                    "photoUrl" to entry.photoUrl,
+                    "locationName" to locName,
+                    "userName" to name.take(100),
+                    "date" to entry.date.coerceAtLeast(0L),
+                    "updatedAt" to updatedAtSafe,
+                    "goalProgressSnapshot" to goalProgressSnapshot
+                )
+                tx.update(current.reference, updates)
             } else {
-                tx.set(current.reference, SharedEntry(
-                    id = current.id, category = entry.category, minutes = entry.minutes,
-                    note = entry.note, photoUrl = entry.photoUrl, userId = uid,
-                    locationName = entry.locationName.takeIf { entry.photoUrl != null },
-                    userName = name, date = entry.date, createdAt = System.currentTimeMillis()
-                ))
+                tx.set(
+                    current.reference,
+                    SharedEntry(
+                        id = current.id,
+                        category = entry.category.take(100),
+                        minutes = entry.minutes.coerceIn(0, 1_000_000),
+                        durationSeconds = durationSec,
+                        entryType = entryTypeSafe,
+                        count = entry.count.coerceIn(0, 1_000_000),
+                        note = entry.note.take(2000),
+                        photoUrl = entry.photoUrl,
+                        userId = uid,
+                        userName = name.take(100),
+                        date = entry.date.coerceAtLeast(0L),
+                        createdAt = now,
+                        updatedAt = updatedAtSafe,
+                        locationName = locName,
+                        goalProgressSnapshot = goalProgressSnapshot
+                    )
+                )
             }
             Unit
         }.await()
     }
 
-    // Subscribe to Shared Feed (Realtime)
     fun subscribeToFeed(groupId: String): Flow<List<SharedEntry>> = callbackFlow {
         val query = firestore.collection("groups").document(groupId)
             .collection("entries")
@@ -239,12 +304,80 @@ object CloudService {
         awaitClose { registration.remove() }
     }
 
-    // Add reaction to a shared entry
+    fun subscribeToGroupGoals(groupId: String): Flow<List<SharedGoal>> = callbackFlow {
+        val query = firestore.collection("groups").document(groupId)
+            .collection("goals")
+            .orderBy("updatedAt", Query.Direction.DESCENDING)
+            .limit(50)
+
+        val registration = query.addSnapshotListener { snapshot, error ->
+            if (error != null) {
+                close(error)
+                return@addSnapshotListener
+            }
+            if (snapshot != null) {
+                val list = snapshot.documents.mapNotNull { doc ->
+                    doc.toObject(SharedGoal::class.java)?.copy(id = doc.id)
+                }
+                trySend(list)
+            }
+        }
+        awaitClose { registration.remove() }
+    }
+
+    suspend fun publishGroupGoal(
+        groupId: String,
+        goal: SharedGoal
+    ): Result<Unit> = try {
+        val ref = firestore.collection("groups").document(groupId)
+            .collection("goals").document(goal.id)
+        firestore.runTransaction { tx ->
+            val snap = tx.get(ref)
+            if (snap.exists()) {
+                tx.update(
+                    ref,
+                    mapOf(
+                        "title" to goal.title.take(120),
+                        "category" to goal.category.take(100),
+                        "periodType" to goal.periodType,
+                        "targetType" to goal.targetType,
+                        "targetMinutes" to goal.targetMinutes.coerceIn(0, 1_000_000),
+                        "targetCount" to goal.targetCount.coerceIn(0, 1_000_000),
+                        "currentMinutes" to goal.currentMinutes.coerceIn(0, 10_000_000),
+                        "currentCount" to goal.currentCount.coerceIn(0, 10_000_000),
+                        "progressRatio" to goal.progressRatio.coerceIn(0.0, 1000.0),
+                        "status" to goal.status,
+                        "userName" to goal.userName.take(100),
+                        "updatedAt" to System.currentTimeMillis()
+                    )
+                )
+            } else {
+                tx.set(ref, goal)
+            }
+            Unit
+        }.await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
+    suspend fun deleteGroupGoal(groupId: String, goalId: String): Result<Unit> = try {
+        firestore.collection("groups").document(groupId)
+            .collection("goals").document(goalId).delete().await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
     suspend fun addReaction(groupId: String, entryId: String, userId: String, emoji: String): Result<Unit> {
         return suspendCancellableCoroutine { continuation ->
             val docRef = firestore.collection("groups").document(groupId)
                 .collection("entries").document(entryId)
-            docRef.update("reactions.$userId", emoji)
+            docRef.update("reactions.$userId", emoji.take(32))
                 .addOnSuccessListener {
                     continuation.resume(Result.success(Unit))
                 }
@@ -253,5 +386,4 @@ object CloudService {
                 }
         }
     }
-
 }
