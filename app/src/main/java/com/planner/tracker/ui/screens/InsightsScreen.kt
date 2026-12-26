@@ -216,7 +216,7 @@ fun InsightsScreen(
                                 )
                                 if (summary.plannedCount > 0) {
                                     LinearProgressIndicator(
-                                        progress = summary.completionRatio,
+                                        progress = { summary.completionRatio },
                                         modifier = Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(4.dp)),
                                         color = Accent,
                                         trackColor = MaterialTheme.colorScheme.surface
@@ -466,7 +466,7 @@ private fun CategoryBreakdownCard(
                     }
                     Spacer(Modifier.height(3.dp))
                     LinearProgressIndicator(
-                        progress = ratio,
+                        progress = { ratio },
                         modifier = Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(4.dp)),
                         color = color,
                         trackColor = MaterialTheme.colorScheme.surface

@@ -36,7 +36,7 @@ import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MyLocation
-import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -559,7 +559,7 @@ private fun GpsEntryListItem(
                 }
             }
             IconButton(onClick = onOpenExternalMap, modifier = Modifier.size(30.dp)) {
-                Icon(Icons.Default.OpenInNew, contentDescription = "외부 지도 앱", modifier = Modifier.size(18.dp))
+                Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "외부 지도 앱", modifier = Modifier.size(18.dp))
             }
         }
     }
@@ -590,7 +590,7 @@ private fun fitMapToEntries(mapView: MapView, entries: List<Entry>, locationStat
             }
             else -> {
                 val bbox = BoundingBox.fromGeoPoints(points)
-                if (bbox.latitudeSpan < 0.0005 && bbox.longitudeSpan < 0.0005) {
+                if (bbox.latitudeSpan < 0.0005 && bbox.longitudeSpanWithDateLine < 0.0005) {
                     mapView.controller.setZoom(15.5)
                     mapView.controller.setCenter(points.first())
                 } else {

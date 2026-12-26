@@ -340,7 +340,7 @@ private fun GoalItemCard(
                     }
                     Spacer(Modifier.height(3.dp))
                     LinearProgressIndicator(
-                        progress = ratio,
+                        progress = { ratio },
                         modifier = Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(4.dp)),
                         color = color,
                         trackColor = MaterialTheme.colorScheme.surface
@@ -358,7 +358,7 @@ private fun GoalItemCard(
                     }
                     Spacer(Modifier.height(3.dp))
                     LinearProgressIndicator(
-                        progress = ratio,
+                        progress = { ratio },
                         modifier = Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(4.dp)),
                         color = color.copy(alpha = 0.8f),
                         trackColor = MaterialTheme.colorScheme.surface

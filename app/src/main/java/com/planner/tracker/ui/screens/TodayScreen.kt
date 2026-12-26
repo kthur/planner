@@ -292,7 +292,7 @@ fun TodayScreen(
                         }
                         Spacer(Modifier.height(8.dp))
                         LinearProgressIndicator(
-                            progress = (todayGoalPercent / 100f).coerceIn(0f, 1f),
+                            progress = { (todayGoalPercent / 100f).coerceIn(0f, 1f) },
                             modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
                             color = Accent,
                             trackColor = MaterialTheme.colorScheme.surface

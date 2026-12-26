@@ -26,7 +26,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.ExitToApp
+import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
@@ -35,7 +35,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Divider
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -152,7 +152,7 @@ fun ShareScreen(
                         },
                         onRefresh = { viewModel.syncUnsyncedEntries() }
                     )
-                    Divider(color = MaterialTheme.colorScheme.surfaceVariant, thickness = 1.dp)
+                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant, thickness = 1.dp)
 
                     LazyColumn(
                         modifier = Modifier.fillMaxWidth().weight(1f),
@@ -217,7 +217,7 @@ fun ShareScreen(
                                                 }
                                                 Spacer(Modifier.height(4.dp))
                                                 LinearProgressIndicator(
-                                                    progress = (sg.progressRatio.toFloat()).coerceIn(0f, 1f),
+                                                    progress = { (sg.progressRatio.toFloat()).coerceIn(0f, 1f) },
                                                     modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
                                                     color = color,
                                                     trackColor = MaterialTheme.colorScheme.surfaceVariant
@@ -395,7 +395,7 @@ fun ShareAuthCard(
                     selectedTabIndex = selectedTab,
                     containerColor = Color.Transparent,
                     indicator = { tabPositions ->
-                        TabRowDefaults.Indicator(Modifier.tabIndicatorOffset(tabPositions[selectedTab]), color = Accent)
+                        TabRowDefaults.SecondaryIndicator(Modifier.tabIndicatorOffset(tabPositions[selectedTab]), color = Accent)
                     }
                 ) {
                     Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("로그인") })
@@ -489,8 +489,8 @@ fun ShareGroupCard(
                     }
                 }
                 Spacer(Modifier.height(16.dp))
-                Divider(color = MaterialTheme.colorScheme.surface, thickness = 1.dp)
-                TextButtonHelper("로그아웃", Icons.Default.ExitToApp, MaterialTheme.colorScheme.onSurfaceVariant, onLogout)
+                HorizontalDivider(color = MaterialTheme.colorScheme.surface, thickness = 1.dp)
+                TextButtonHelper("로그아웃", Icons.AutoMirrored.Filled.ExitToApp, MaterialTheme.colorScheme.onSurfaceVariant, onLogout)
             }
         }
     }
@@ -522,7 +522,7 @@ fun GroupHeader(
             }
             Row {
                 IconButton(onClick = onRefresh) { Icon(Icons.Default.Refresh, contentDescription = "동기화", tint = Accent) }
-                IconButton(onClick = onLeaveGroup) { Icon(Icons.Default.ExitToApp, contentDescription = "그룹 탈퇴") }
+                IconButton(onClick = onLeaveGroup) { Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = "그룹 탈퇴") }
             }
         }
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
