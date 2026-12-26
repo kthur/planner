@@ -166,15 +166,6 @@ internal fun HeatmapCalendar(
     val startMs = remember(year, month) { Repository.getWeekRange(firstOfMonth.timeInMillis).first }
     val endMs = remember(year, month) { Repository.getMonthRange(year, month).second }
 
-    val dayMillisList = remember(year, month, daysInMonth) {
-        val c = Calendar.getInstance()
-        (1..daysInMonth).map { d ->
-            c.set(year, month - 1, d, 0, 0, 0)
-            c.set(Calendar.MILLISECOND, 0)
-            c.timeInMillis
-        }
-    }
-
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
