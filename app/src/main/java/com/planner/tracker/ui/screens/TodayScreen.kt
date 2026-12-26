@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
@@ -52,9 +53,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.luminance
 import com.planner.tracker.data.ActiveTimerState
 import com.planner.tracker.data.CategoryEntity
 import com.planner.tracker.data.Entry
@@ -71,6 +74,12 @@ import com.planner.tracker.ui.components.EntryEditDialog
 import com.planner.tracker.ui.components.ShortTimerStopDialog
 import com.planner.tracker.ui.components.SwipeToDeleteEntryRow
 import com.planner.tracker.ui.theme.Accent
+import com.planner.tracker.ui.theme.PausedContainerDark
+import com.planner.tracker.ui.theme.PausedContainerLight
+import com.planner.tracker.ui.theme.SuccessDark
+import com.planner.tracker.ui.theme.SuccessLight
+import com.planner.tracker.ui.theme.WarningDark
+import com.planner.tracker.ui.theme.WarningLight
 import com.planner.tracker.ui.theme.categoryColorFromHex
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -87,6 +96,7 @@ fun TodayScreen(
     suggestedGoals: List<Goal>,
     goals: List<Goal>,
     goalProgressMap: Map<Long, GoalProgress>,
+    todayGoalPercentOverride: Int? = null,
     templates: List<Template>,
     currentStreak: Int,
     timerState: ActiveTimerState,
@@ -106,6 +116,7 @@ fun TodayScreen(
     onQuickSaveTemplate: (Template) -> Unit,
     onStartTimerTemplate: (Template) -> Unit,
     onEditEntry: (Entry) -> Unit,
+    onAdjustEntryCount: ((Entry, Int) -> Unit)? = null,
     onDeleteEntryWithUndo: (Entry) -> Unit,
     onLocationClick: (Entry) -> Unit,
     onOpenSettings: () -> Unit,
@@ -122,12 +133,45 @@ fun TodayScreen(
     var editingEntry by remember { mutableStateOf<Entry?>(null) }
     var showAddPlanDialog by remember { mutableStateOf(false) }
     var showShortStopDialog by remember { mutableStateOf(false) }
+    var pendingDeletePlanId by remember { mutableStateOf<Long?>(null) }
+    var showAllCarryOver by remember { mutableStateOf(false) }
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val successColor = if (isDark) SuccessDark else SuccessLight
+    val warningColor = if (isDark) WarningDark else WarningLight
+    val pausedBg = if (isDark) PausedContainerDark else PausedContainerLight
+
+    pendingDeletePlanId?.let { planId ->
+        AlertDialog(
+            onDismissRequest = { pendingDeletePlanId = null },
+            title = { Text("계획 삭제") },
+            text = { Text("이 계획을 오늘 목록에서 삭제할까요? 연결된 기록은 삭제되지 않습니다.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    onDeletePlan(planId)
+                    pendingDeletePlanId = null
+                }) { Text("삭제", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { pendingDeletePlanId = null }) { Text("취소") } }
+        )
+    }
 
     val todaySeconds = remember(todayEntries, todayDayStart, todayEnd) {
-        todayEntries.filter { it.date in todayDayStart..todayEnd }.sumOf { it.effectiveDurationSeconds }
+        todayEntries.sumOf { entry ->
+            if (entry.startTime > 0L && entry.endTime > entry.startTime) {
+                if (entry.startTime < todayDayStart || entry.endTime > todayEnd) {
+                    val clipStart = maxOf(entry.startTime, todayDayStart)
+                    val clipEnd = minOf(entry.endTime, todayEnd)
+                    ((clipEnd - clipStart) / 1000L).coerceAtLeast(0L).toInt()
+                } else {
+                    entry.effectiveDurationSeconds
+                }
+            } else if (entry.date in todayDayStart..todayEnd) {
+                entry.effectiveDurationSeconds
+            } else 0
+        }
     }
-    val todayGoalPercent = remember(goalProgressMap) {
-        if (goalProgressMap.isEmpty()) 0
+    val todayGoalPercent = remember(goalProgressMap, todayGoalPercentOverride) {
+        todayGoalPercentOverride ?: if (goalProgressMap.isEmpty()) 0
         else (goalProgressMap.values.map { it.progressRatio.coerceIn(0f, 1f) }.average() * 100).toInt()
     }
 
@@ -202,10 +246,10 @@ fun TodayScreen(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(16.dp))
-                            .background(Color(0xFFFF9800).copy(alpha = 0.16f))
+                            .background(warningColor.copy(alpha = 0.16f))
                             .padding(horizontal = 10.dp, vertical = 4.dp)
                     ) {
-                        Text("🔥 ${currentStreak}일", color = Color(0xFFFFB74D), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Text("🔥 ${currentStreak}일", color = warningColor, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     }
                     Spacer(Modifier.width(6.dp))
                 }
@@ -220,7 +264,7 @@ fun TodayScreen(
             Card(
                 shape = RoundedCornerShape(14.dp),
                 colors = CardDefaults.cardColors(
-                    containerColor = if (timerState.isPaused) Color(0xFF45475A) else Accent.copy(alpha = 0.2f)
+                    containerColor = if (timerState.isPaused) pausedBg else Accent.copy(alpha = 0.18f)
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -235,7 +279,7 @@ fun TodayScreen(
                             text = if (timerState.isPaused) "⏸ ${timerState.categoryDisplays.ifBlank { "활동" }} 일시정지"
                             else "▶ ${timerState.categoryDisplays.ifBlank { "활동" }} 측정 중",
                             style = MaterialTheme.typography.labelMedium,
-                            color = if (timerState.isPaused) Color(0xFFFFB74D) else Accent,
+                            color = if (timerState.isPaused) warningColor else Accent,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
@@ -262,7 +306,7 @@ fun TodayScreen(
                     Spacer(Modifier.width(6.dp))
                     FilledIconButton(
                         onClick = {
-                            if (elapsedSeconds in 1L..59L) {
+                            if (elapsedSeconds < 60L) {
                                 showShortStopDialog = true
                             } else {
                                 onStopTimer(true, false)
@@ -313,8 +357,15 @@ fun TodayScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("어제 미완료 계획 (${carryOverPlanItems.size}개)", fontWeight = FontWeight.Bold, color = Color(0xFFFFB74D), fontSize = 13.sp)
-                            carryOverPlanItems.take(3).forEach { item ->
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text("어제 미완료 계획 (${carryOverPlanItems.size}개)", fontWeight = FontWeight.Bold, color = warningColor, fontSize = 13.sp)
+                                if (carryOverPlanItems.size > 3) {
+                                    TextButton(onClick = { showAllCarryOver = !showAllCarryOver }, contentPadding = PaddingValues(horizontal = 6.dp)) {
+                                        Text(if (showAllCarryOver) "접기" else "전체 보기", fontSize = 11.sp, color = warningColor)
+                                    }
+                                }
+                            }
+                            (if (showAllCarryOver) carryOverPlanItems else carryOverPlanItems.take(3)).forEach { item ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -400,7 +451,7 @@ fun TodayScreen(
                                 Icon(
                                     Icons.Default.CheckCircle,
                                     contentDescription = "완료 토글",
-                                    tint = if (isDone) Color(0xFF4CAF50) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                                    tint = if (isDone) successColor else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
                                 )
                             }
                             Spacer(Modifier.width(6.dp))
@@ -432,8 +483,8 @@ fun TodayScreen(
                                     }
                                 }
                             }
-                            IconButton(onClick = { onDeletePlan(plan.id) }, modifier = Modifier.size(28.dp)) {
-                                Icon(Icons.Default.Close, contentDescription = "삭제", modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            IconButton(onClick = { pendingDeletePlanId = plan.id }, modifier = Modifier.size(36.dp)) {
+                                Icon(Icons.Default.Close, contentDescription = "계획 삭제", modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }
@@ -503,7 +554,8 @@ fun TodayScreen(
                         Text(
                             "아직 오늘 기록이 없습니다.\n오른쪽 아래 + 버튼으로 바로 시작하세요!",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
                         )
                     }
                 }
@@ -522,6 +574,8 @@ fun TodayScreen(
                             },
                             onEdit = { editingEntry = entry },
                             onDelete = { onDeleteEntryWithUndo(entry) },
+                            onIncrement = if (onAdjustEntryCount != null) { { onAdjustEntryCount(entry, 1) } } else null,
+                            onDecrement = if (onAdjustEntryCount != null) { { onAdjustEntryCount(entry, -1) } } else null,
                             onLocationClick = onLocationClick
                         )
                     }
@@ -560,7 +614,10 @@ private fun AddPlanItemDialog(
         onDismissRequest = onDismiss,
         title = { Text("오늘의 계획 추가") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },

@@ -8,18 +8,43 @@ import android.net.NetworkRequest
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 class NetworkMonitor(context: Context) {
-    private val connectivityManager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+    private val connectivityManager =
+        context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
 
     val isOnline: Flow<Boolean> = callbackFlow {
+        val validNetworks = mutableSetOf<Network>()
+
+        fun isValidated(network: Network): Boolean {
+            val caps = connectivityManager.getNetworkCapabilities(network) ?: return false
+            return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        }
+
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                trySend(true)
+                if (isValidated(network)) {
+                    validNetworks.add(network)
+                    trySend(true)
+                }
+            }
+
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                val ok = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                if (ok) {
+                    validNetworks.add(network)
+                } else {
+                    validNetworks.remove(network)
+                }
+                trySend(validNetworks.isNotEmpty())
             }
 
             override fun onLost(network: Network) {
-                trySend(false)
+                validNetworks.remove(network)
+                trySend(validNetworks.isNotEmpty())
             }
         }
 
@@ -28,13 +53,14 @@ class NetworkMonitor(context: Context) {
             .build()
         connectivityManager.registerNetworkCallback(request, callback)
 
-        // 초기 네트워크 상태 체크
-        val activeNetwork = connectivityManager.activeNetwork
-        val capabilities = connectivityManager.getNetworkCapabilities(activeNetwork)
-        trySend(capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true)
+        val active = connectivityManager.activeNetwork
+        if (active != null && isValidated(active)) {
+            validNetworks.add(active)
+        }
+        trySend(validNetworks.isNotEmpty())
 
         awaitClose {
             connectivityManager.unregisterNetworkCallback(callback)
         }
-    }
+    }.distinctUntilChanged()
 }

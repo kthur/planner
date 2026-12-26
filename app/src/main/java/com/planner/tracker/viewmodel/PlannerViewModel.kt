@@ -1,12 +1,14 @@
 package com.planner.tracker.viewmodel
 
 import android.app.Application
+import android.content.Context
 import android.widget.Toast
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.room.withTransaction
 import com.google.firebase.messaging.FirebaseMessaging
 import com.planner.tracker.PlannerApp
+import com.planner.tracker.PlannerFirebaseMessagingService
 import com.planner.tracker.data.ActiveTimerState
 import com.planner.tracker.data.CalendarSyncManager
 import com.planner.tracker.data.CategoryDurationStat
@@ -30,6 +32,7 @@ import com.planner.tracker.domain.TimeUtils
 import com.planner.tracker.util.LocationHelper
 import com.planner.tracker.util.LocationResult
 import com.planner.tracker.workers.InactivityCheckWorker
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
@@ -49,6 +52,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.Calendar
 import java.util.UUID
@@ -70,6 +74,9 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
 
     val userPreferences: StateFlow<UserPreferences> = prefsRepo.preferencesFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, UserPreferences())
+
+    private val _preferencesLoaded = MutableStateFlow(false)
+    val preferencesLoaded: StateFlow<Boolean> = _preferencesLoaded
 
     private val _selectedDate = MutableStateFlow(System.currentTimeMillis())
     val selectedDate: StateFlow<Long> = _selectedDate
@@ -98,6 +105,7 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
     val goals: StateFlow<List<Goal>>
     val allActiveGoals: StateFlow<List<Goal>>
     val goalProgressMap: StateFlow<Map<Long, GoalProgress>>
+    val todayGoalPercent: StateFlow<Int>
 
     val activeCategories: StateFlow<List<CategoryEntity>>
     val categories: StateFlow<List<CategoryEntity>>
@@ -121,6 +129,7 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
 
     // Timer delegates from TrackingManager (Wall-Clock Epoch + Pause/Resume)
     val timerState: StateFlow<ActiveTimerState> = trackingManager.timerState
+    val timerLoaded: StateFlow<Boolean> = trackingManager.hasLoaded
     val elapsedSeconds: StateFlow<Long> = trackingManager.elapsedSeconds
     val alarmTriggered: StateFlow<Boolean> = trackingManager.alarmTriggered
 
@@ -165,6 +174,12 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     init {
+        viewModelScope.launch {
+            prefsRepo.preferencesFlow.collect {
+                if (!_preferencesLoaded.value) _preferencesLoaded.value = true
+            }
+        }
+
         templates = templateDao.getAll()
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -257,6 +272,39 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
             }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
+        // Compute GoalProgress strictly for goals overlapping today (decoupled from browsed month)
+        todayGoalPercent = combine(allActiveGoals, _todayDayStart) { activeList, todayMs ->
+            activeList.filter { it.status == "ACTIVE" } to todayMs
+        }.flatMapLatest { (activeList, todayMs) ->
+            if (activeList.isEmpty()) {
+                flowOf(0)
+            } else {
+                val now = System.currentTimeMillis()
+                val refDate = if (TimeUtils.isSameDay(todayMs, now)) now else todayMs
+                val (todayStart, todayEnd) = Repository.getDayRange(todayMs)
+                val cal = Calendar.getInstance().apply { timeInMillis = refDate }
+                val y = cal.get(Calendar.YEAR)
+                val m = cal.get(Calendar.MONTH) + 1
+                val goalsForToday = activeList.filter { goal ->
+                    val r = goalProgressUseCase.resolveRange(goal, refDate, y, m)
+                    r.first <= todayEnd && r.second >= todayStart
+                }
+                if (goalsForToday.isEmpty()) {
+                    flowOf(0)
+                } else {
+                    val ranges = goalsForToday.map { goalProgressUseCase.resolveRange(it, refDate, y, m) }
+                    repository.getEntriesBetween(ranges.minOf { it.first }, ranges.maxOf { it.second })
+                        .mapLatest { entries ->
+                            val avg = goalsForToday.map { g ->
+                                goalProgressUseCase.calculateProgress(g, entries, refDate, y, m)
+                                    .progressRatio.coerceIn(0f, 1f)
+                            }.average()
+                            (avg * 100).toInt()
+                        }
+                }
+            }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
         todayPlanItems = _todayDayStart.flatMapLatest { dayStart ->
             planUseCase.observeForDate(dayStart)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -303,23 +351,38 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
             }
         }
 
-        // Sync active categories to Wear OS
+        // Sync active categories to Wear OS (skip initial empty default before Room emits)
         viewModelScope.launch {
-            activeCategories.collect { catList ->
+            repository.getActiveCategories().distinctUntilChanged().collect { catList ->
                 WearDataManager.syncCategories(application, catList)
             }
         }
 
-        // Sync today summary (seconds + goal % + streak + day_key) to Wear OS
+        // Sync today summary (seconds + goal % + streak + day_key) to Wear OS from real DB emissions
         viewModelScope.launch {
-            combine(todayEntries, _todayDayStart, _currentStreak, goalProgressMap) { entries, dayStart, streak, progressMap ->
+            combine(
+                _todayDayStart.flatMapLatest { dayStart ->
+                    val (start, end) = Repository.getDayRange(dayStart)
+                    repository.getEntriesWithSpillover(start, end)
+                },
+                _todayDayStart,
+                repository.observeDates().distinctUntilChanged().mapLatest { dates ->
+                    withContext(Dispatchers.Default) { Streaks.calculate(dates).current }
+                },
+                todayGoalPercent
+            ) { entries, dayStart, streak, avgPct ->
                 val dayEnd = Repository.getDayRange(dayStart).second
-                val totalSeconds = entries
-                    .filter { it.date in dayStart..dayEnd }
-                    .sumOf { it.effectiveDurationSeconds }
-                val avgPct = if (progressMap.isNotEmpty()) {
-                    (progressMap.values.map { it.progressRatio.coerceIn(0f, 1f) }.average() * 100).toInt()
-                } else 0
+                val totalSeconds = entries.sumOf { entry ->
+                    if (entry.startTime > 0L && entry.endTime > entry.startTime &&
+                        (entry.startTime < dayStart || entry.endTime > dayEnd)
+                    ) {
+                        val cs = maxOf(entry.startTime, dayStart)
+                        val ce = minOf(entry.endTime, dayEnd)
+                        ((ce - cs) / 1000L).coerceAtLeast(0L).toInt()
+                    } else if (entry.date in dayStart..dayEnd) {
+                        entry.effectiveDurationSeconds
+                    } else 0
+                }
                 val dayKey = TimeUtils.periodKeyFor("DAILY", dayStart)
                 Triple(totalSeconds, avgPct, streak to dayKey)
             }.distinctUntilChanged().collect { (totalSeconds, avgPct, pair) ->
@@ -508,12 +571,13 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun deleteEntry(entry: Entry, deletePhotoFile: Boolean = false) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
+            val authUid = CloudService.auth.currentUser?.uid ?: currentUserState.value?.uid
             val profile = userProfileState.value
-            val currentUser = currentUserState.value
+                ?: authUid?.let { uid -> runCatching { CloudService.getUserProfileOnce(uid) }.getOrNull() }
             db.withTransaction {
-                if (!profile?.groupId.isNullOrBlank() && profile?.uid == currentUser?.uid) {
-                    db.entryDao().enqueue(PendingDelete(entry.syncId, entry.legacyId, profile!!.uid, profile.groupId!!))
+                if (authUid != null && !profile?.groupId.isNullOrBlank() && profile?.uid == authUid) {
+                    db.entryDao().enqueue(PendingDelete(entry.syncId, entry.legacyId, authUid, profile.groupId!!))
                 }
                 planUseCase.resetByLinkedEntryId(entry.id)
                 repository.deleteEntry(entry)
@@ -531,7 +595,7 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun restoreEntry(entry: Entry) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val catInfo = repository.getCategoryByName(entry.category)
             val displayName = catInfo?.displayName ?: entry.category
             val eventId = CalendarSyncManager.addEvent(app, entry, displayName)
@@ -539,11 +603,13 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
                 id = 0L,
                 calendarEventId = eventId,
                 isSynced = false,
-                syncId = UUID.randomUUID().toString(),
-                legacyId = null,
+                // Preserve original syncId/legacyId so undo cancels pending deletion cleanly
+                syncId = entry.syncId.ifBlank { UUID.randomUUID().toString() },
+                legacyId = entry.legacyId,
                 updatedAt = System.currentTimeMillis()
             )
             db.withTransaction {
+                repository.deletePendingDeletesBySyncId(restored.syncId)
                 val insertedId = repository.insertEntry(restored)
                 if (entry.planItemId != null && planUseCase.getById(entry.planItemId) != null) {
                     planUseCase.markDone(entry.planItemId, insertedId)
@@ -555,12 +621,8 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun updateEntry(entry: Entry) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val oldEntry = repository.getEntryById(entry.id)
-            if (oldEntry != null && !oldEntry.photoUri.isNullOrEmpty() && oldEntry.photoUri != entry.photoUri) {
-                val file = File(File(app.filesDir, "photos"), oldEntry.photoUri)
-                if (file.exists()) file.delete()
-            }
             val catInfo = repository.getCategoryByName(entry.category)
             val displayName = catInfo?.displayName ?: entry.category
 
@@ -581,6 +643,11 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
                 updatedAt = System.currentTimeMillis()
             )
             repository.updateEntry(updatedLocal)
+            // Delete replaced photo file ONLY after DB update succeeds
+            if (oldEntry != null && !oldEntry.photoUri.isNullOrEmpty() && oldEntry.photoUri != entry.photoUri) {
+                val file = File(File(app.filesDir, "photos"), oldEntry.photoUri)
+                if (file.exists()) file.delete()
+            }
             checkGoalAutoComplete(updatedLocal.category, updatedLocal.goalId, System.currentTimeMillis())
             syncManager.refreshWidgets()
             syncManager.enqueueCloudSync()
@@ -793,13 +860,10 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
         skipAutoLocation: Boolean = false
     ) {
         val snapshot = trackingManager.snapshotStop()
-        val rawSec = snapshot.accumulatedSeconds.toInt().coerceAtLeast(0)
+        val rawSec = snapshot.accumulatedSeconds.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
         val cats = overrideCategories ?: snapshot.categories
         val note = overrideNote ?: snapshot.note
         val finalPhoto = photoUri ?: snapshot.photoUri
-
-        trackingManager.finishAndClear()
-        syncManager.refreshWidgets()
 
         val savedSec = when {
             rawSec <= 0 -> 0
@@ -807,13 +871,17 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
             rawSec < 60 && !saveUnder60Seconds -> 0
             else -> rawSec
         }
-        if (savedSec <= 0 || cats.isEmpty()) return
+        if (savedSec <= 0 || cats.isEmpty()) {
+            trackingManager.finishAndClear()
+            syncManager.refreshWidgets()
+            return
+        }
 
         val now = System.currentTimeMillis()
         val startWall = if (snapshot.startedWallClock > 0L) snapshot.startedWallClock else (now - rawSec * 1000L)
-        val endWall = startWall + savedSec * 1000L
+        val endWall = maxOf(now, startWall)
 
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             val prefs = prefsRepo.getPreferencesOnce()
             val resolvedLoc = if (latitude != null && longitude != null) {
                 LocationResult(latitude, longitude, locationName)
@@ -824,6 +892,7 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
             } else null
 
             val dayStart = Repository.getDayRange(startWall).first
+            var firstInsertedId: Long? = null
             cats.forEach { category ->
                 val displayName = repository.getCategoryByName(category)?.displayName ?: category
                 val tempEntry = Entry(
@@ -845,11 +914,14 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
                 )
                 val eventId = CalendarSyncManager.addEvent(app, tempEntry, displayName)
                 val insertedId = repository.insertEntry(tempEntry.copy(calendarEventId = eventId))
-                if (snapshot.planItemId != null) {
-                    planUseCase.markDone(snapshot.planItemId, insertedId)
-                }
+                if (firstInsertedId == null) firstInsertedId = insertedId
                 checkGoalAutoComplete(category, snapshot.goalId, now)
             }
+            if (snapshot.planItemId != null && firstInsertedId != null) {
+                planUseCase.markDone(snapshot.planItemId, firstInsertedId!!)
+            }
+            // Clear active timer ONLY after DB inserts succeed
+            trackingManager.finishAndClear()
             syncManager.refreshWidgets()
             syncManager.enqueueCloudSync()
         }
@@ -901,18 +973,39 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
             if (existing.isArchived) unarchiveCategory(existing.name)
             return existing.name
         }
-        val slug = "cat_${System.currentTimeMillis()}"
-        addCategory(slug, cleanDisplay, colorHex, entryType)
+        val slug = "cat_${UUID.randomUUID().toString().replace("-", "").take(12)}"
+        viewModelScope.launch(Dispatchers.IO) {
+            val all = repository.getAllCategoriesOnce()
+            val dbExisting = all.firstOrNull { it.displayName.equals(cleanDisplay, ignoreCase = true) }
+            if (dbExisting != null) {
+                if (dbExisting.isArchived) repository.unarchiveCategory(dbExisting.name)
+                return@launch
+            }
+            val nextOrder = (all.maxOfOrNull { it.sortOrder } ?: 0) + 1
+            repository.upsertCategoryPreservingDefault(
+                CategoryEntity(
+                    name = slug,
+                    displayName = cleanDisplay,
+                    colorHex = colorHex,
+                    entryType = entryType,
+                    sortOrder = nextOrder,
+                    isArchived = false
+                )
+            )
+        }
         return slug
     }
 
     fun addCategory(name: String, displayName: String, colorHex: String, entryType: String = "DURATION") {
-        viewModelScope.launch {
-            val nextOrder = (categories.value.maxOfOrNull { it.sortOrder } ?: 0) + 1
-            repository.upsertCategory(
+        val safeName = name.replace(",", "_").trim()
+        if (safeName.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val all = repository.getAllCategoriesOnce()
+            val nextOrder = (all.maxOfOrNull { it.sortOrder } ?: 0) + 1
+            repository.upsertCategoryPreservingDefault(
                 CategoryEntity(
-                    name = name,
-                    displayName = displayName,
+                    name = safeName,
+                    displayName = displayName.trim(),
                     colorHex = colorHex,
                     entryType = entryType,
                     sortOrder = nextOrder,
@@ -923,7 +1016,7 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun updateCategory(category: CategoryEntity) {
-        viewModelScope.launch { repository.upsertCategory(category) }
+        viewModelScope.launch(Dispatchers.IO) { repository.upsertCategoryPreservingDefault(category) }
     }
 
     fun archiveCategory(name: String) {
@@ -998,11 +1091,25 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
     fun saveFcmTokenIfLoggedIn() {
         val uid = CloudService.auth.currentUser?.uid ?: return
         viewModelScope.launch(Dispatchers.IO) {
+            val prefs = app.getSharedPreferences(PlannerFirebaseMessagingService.PREFS_FCM, Context.MODE_PRIVATE)
+            val pendingToken = prefs.getString(PlannerFirebaseMessagingService.KEY_PENDING_TOKEN, null)
             try {
-                val token = FirebaseMessaging.getInstance().token.await()
-                if (!token.isNullOrBlank()) {
-                    CloudService.saveFcmToken(uid, token)
+                val liveToken = try {
+                    FirebaseMessaging.getInstance().token.await()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
                 }
+                val tokenToSave = liveToken?.takeIf { it.isNotBlank() } ?: pendingToken?.takeIf { it.isNotBlank() }
+                if (!tokenToSave.isNullOrBlank()) {
+                    val res = CloudService.saveFcmToken(uid, tokenToSave)
+                    if (res.isSuccess) {
+                        prefs.edit().remove(PlannerFirebaseMessagingService.KEY_PENDING_TOKEN).apply()
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
             }
         }
@@ -1033,11 +1140,44 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun logoutUser() {
-        CloudService.logout()
+        val uid = CloudService.auth.currentUser?.uid
+        if (uid == null) {
+            CloudService.logout()
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val prefs = app.getSharedPreferences(PlannerFirebaseMessagingService.PREFS_FCM, Context.MODE_PRIVATE)
+                val cached = prefs.getString(PlannerFirebaseMessagingService.KEY_PENDING_TOKEN, null)
+                withTimeoutOrNull(2_000L) {
+                    val token = try {
+                        FirebaseMessaging.getInstance().token.await()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        cached
+                    }
+                    if (!token.isNullOrBlank()) {
+                        CloudService.deleteFcmToken(uid, token)
+                    }
+                }
+                prefs.edit().remove(PlannerFirebaseMessagingService.KEY_PENDING_TOKEN).apply()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            } finally {
+                withContext(Dispatchers.Main) {
+                    CloudService.logout()
+                }
+            }
+        }
     }
 
     fun createGroup(name: String, onResult: (Boolean, String) -> Unit) {
         val user = currentUserState.value ?: return onResult(false, "로그인이 필요합니다.")
+        if (!userProfileState.value?.groupId.isNullOrBlank()) {
+            return onResult(false, "이미 그룹에 참여 중입니다. 기존 그룹에서 먼저 탈퇴해 주세요.")
+        }
         viewModelScope.launch {
             val result = CloudService.createGroup(name, user.uid)
             if (result.isSuccess) onResult(true, result.getOrThrow())
@@ -1047,6 +1187,9 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
 
     fun joinGroup(code: String, onResult: (Boolean, String) -> Unit) {
         val user = currentUserState.value ?: return onResult(false, "로그인이 필요합니다.")
+        if (!userProfileState.value?.groupId.isNullOrBlank()) {
+            return onResult(false, "이미 그룹에 참여 중입니다. 기존 그룹에서 먼저 탈퇴해 주세요.")
+        }
         viewModelScope.launch {
             val result = CloudService.joinGroup(code, user.uid)
             if (result.isSuccess) onResult(true, result.getOrThrow())

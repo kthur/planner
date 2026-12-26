@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -45,6 +46,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -118,9 +120,49 @@ fun GoalsScreen(
     var selectedFilter by remember { mutableStateOf("ALL") }
     var showForm by remember { mutableStateOf(false) }
     var editTarget by remember { mutableStateOf<Goal?>(null) }
+    var pendingArchiveGoalId by remember { mutableStateOf<Long?>(null) }
+    var pendingDeleteGoalId by remember { mutableStateOf<Long?>(null) }
+    val listState = rememberLazyListState()
 
     val filteredGoals = remember(goals, selectedFilter) {
         if (selectedFilter == "ALL") goals else goals.filter { it.periodType == selectedFilter }
+    }
+
+    LaunchedEffect(focusedGoalId, filteredGoals) {
+        val targetId = focusedGoalId ?: return@LaunchedEffect
+        val idx = filteredGoals.indexOfFirst { it.id == targetId }
+        if (idx >= 0) {
+            listState.animateScrollToItem(idx + 1) // +1 for summary banner item
+            onConsumeFocusedGoal()
+        }
+    }
+
+    pendingArchiveGoalId?.let { gId ->
+        AlertDialog(
+            onDismissRequest = { pendingArchiveGoalId = null },
+            title = { Text("목표 보관") },
+            text = { Text("이 목표를 보관할까요? 기존 활동 기록은 그대로 유지됩니다.") },
+            confirmButton = {
+                TextButton(onClick = { onArchiveGoal(gId); pendingArchiveGoalId = null }) {
+                    Text("보관", color = Accent)
+                }
+            },
+            dismissButton = { TextButton(onClick = { pendingArchiveGoalId = null }) { Text("취소") } }
+        )
+    }
+
+    pendingDeleteGoalId?.let { gId ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteGoalId = null },
+            title = { Text("목표 삭제") },
+            text = { Text("이 목표를 삭제할까요? 연결된 과거 기록은 유지되며 연결만 해제됩니다.") },
+            confirmButton = {
+                TextButton(onClick = { onDeleteGoal(gId); pendingDeleteGoalId = null }) {
+                    Text("삭제", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = { TextButton(onClick = { pendingDeleteGoalId = null }) { Text("취소") } }
+        )
     }
 
     val completedCount = remember(goals, goalProgressMap) {
@@ -187,6 +229,7 @@ fun GoalsScreen(
         }
 
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 92.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -235,7 +278,6 @@ fun GoalsScreen(
                     val progress = goalProgressMap[goal.id]
                     val cat = categoryMap[goal.category]
                     val isFocused = focusedGoalId == goal.id
-                    if (isFocused) onConsumeFocusedGoal()
                     GoalItemCard(
                         goal = goal,
                         progress = progress,
@@ -248,8 +290,8 @@ fun GoalsScreen(
                         onQuickCount = { onQuickIncrementCount(goal) },
                         onShareToGroup = { onShareGoalToGroup(goal) },
                         onEdit = { editTarget = goal; showForm = true },
-                        onArchive = { onArchiveGoal(goal.id) },
-                        onDelete = { onDeleteGoal(goal.id) }
+                        onArchive = { pendingArchiveGoalId = goal.id },
+                        onDelete = { pendingDeleteGoalId = goal.id }
                     )
                 }
             }
@@ -518,6 +560,15 @@ private fun GoalFormDialog(
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true
                 )
+                val previewMin = (targetHours.toIntOrNull() ?: 0) * 60 + (targetMins.toIntOrNull() ?: 0)
+                val previewCnt = targetCount.toIntOrNull() ?: 0
+                if (previewMin == 0 && previewCnt == 0) {
+                    Text(
+                        "저장하려면 목표 시간 또는 목표 횟수를 1 이상 입력하세요.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,

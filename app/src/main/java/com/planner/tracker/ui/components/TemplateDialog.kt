@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
@@ -83,9 +84,27 @@ fun TemplateDialog(
     var newLocationName by remember { mutableStateOf(currentLocation?.locationName.orEmpty()) }
     var includeCoords by remember { mutableStateOf(currentLocation != null) }
     var newGoalId by remember { mutableStateOf<Long?>(null) }
+    var pendingDeleteTemplate by remember { mutableStateOf<Template?>(null) }
 
     val categoryMap = remember(categories) { categories.associateBy { it.name } }
     val goalMap = remember(goals) { goals.associateBy { it.id } }
+
+    pendingDeleteTemplate?.let { tmpl ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteTemplate = null },
+            title = { Text("템플릿 삭제") },
+            text = { Text("'${tmpl.name}' 템플릿을 삭제할까요?") },
+            confirmButton = {
+                TextButton(onClick = {
+                    onDelete(tmpl)
+                    pendingDeleteTemplate = null
+                }) { Text("삭제", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteTemplate = null }) { Text("취소") }
+            }
+        )
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -132,8 +151,8 @@ fun TemplateDialog(
                                                 color = color
                                             )
                                         }
-                                        IconButton(onClick = { onDelete(tmpl) }, modifier = Modifier.size(32.dp)) {
-                                            Icon(Icons.Default.Delete, contentDescription = "삭제", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                                        IconButton(onClick = { pendingDeleteTemplate = tmpl }, modifier = Modifier.size(40.dp)) {
+                                            Icon(Icons.Default.Delete, contentDescription = "템플릿 삭제", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                                         }
                                     }
                                 }
@@ -147,6 +166,7 @@ fun TemplateDialog(
                         Text("새 템플릿 추가")
                     }
                 } else {
+                    Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                     Text("새 템플릿", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
                     Spacer(modifier = Modifier.height(8.dp))
                     OutlinedTextField(
@@ -225,27 +245,27 @@ fun TemplateDialog(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextButton(onClick = { showAddForm = false }, modifier = Modifier.weight(1f)) { Text("취소") }
                         Button(
+                            enabled = newName.isNotBlank() && newCategory.isNotBlank(),
                             onClick = {
-                                if (newName.isNotBlank() && newCategory.isNotBlank()) {
-                                    onAdd(
-                                        newName.trim(),
-                                        newCategory,
-                                        newNote.trim(),
-                                        if (newEntryType == "DURATION") (newMinutes.toIntOrNull() ?: 0) else 0,
-                                        newEntryType,
-                                        if (newEntryType == "COUNT") (newCount.toIntOrNull() ?: 1).coerceAtLeast(1) else 1,
-                                        newLocationName.trim().takeIf { it.isNotEmpty() },
-                                        if (includeCoords) currentLocation?.latitude else null,
-                                        if (includeCoords) currentLocation?.longitude else null,
-                                        newGoalId
-                                    )
-                                    showAddForm = false
-                                    newName = ""; newNote = ""; newMinutes = ""; newCount = "1"; newLocationName = ""; newGoalId = null
-                                }
+                                onAdd(
+                                    newName.trim(),
+                                    newCategory,
+                                    newNote.trim(),
+                                    if (newEntryType == "DURATION") (newMinutes.toIntOrNull() ?: 0) else 0,
+                                    newEntryType,
+                                    if (newEntryType == "COUNT") (newCount.toIntOrNull() ?: 1).coerceAtLeast(1) else 1,
+                                    newLocationName.trim().takeIf { it.isNotEmpty() },
+                                    if (includeCoords) currentLocation?.latitude else null,
+                                    if (includeCoords) currentLocation?.longitude else null,
+                                    newGoalId
+                                )
+                                showAddForm = false
+                                newName = ""; newNote = ""; newMinutes = ""; newCount = "1"; newLocationName = ""; newGoalId = null
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = Accent),
                             modifier = Modifier.weight(1f)
                         ) { Text("저장") }
+                    }
                     }
                 }
             }

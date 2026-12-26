@@ -7,6 +7,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import java.util.Calendar
 import java.util.TimeZone
 
@@ -17,8 +18,21 @@ fun DatePickerDialogScreen(
     onDateSelected: (Long) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val initialUtcMillis = remember(currentDate) {
+        val localCal = Calendar.getInstance().apply { timeInMillis = currentDate }
+        Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+            clear()
+            set(
+                localCal.get(Calendar.YEAR),
+                localCal.get(Calendar.MONTH),
+                localCal.get(Calendar.DAY_OF_MONTH),
+                0, 0, 0
+            )
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+    }
     val datePickerState = rememberDatePickerState(
-        initialSelectedDateMillis = currentDate
+        initialSelectedDateMillis = initialUtcMillis
     )
 
     DatePickerDialog(
@@ -26,10 +40,18 @@ fun DatePickerDialogScreen(
         confirmButton = {
             TextButton(onClick = {
                 datePickerState.selectedDateMillis?.let { millis ->
-                    val utcCal = Calendar.getInstance(TimeZone.getTimeZone("UTC"))
-                    utcCal.timeInMillis = millis
-                    val localCal = Calendar.getInstance()
-                    localCal.set(utcCal.get(Calendar.YEAR), utcCal.get(Calendar.MONTH), utcCal.get(Calendar.DAY_OF_MONTH))
+                    val utcCal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+                        timeInMillis = millis
+                    }
+                    val localCal = Calendar.getInstance().apply {
+                        set(
+                            utcCal.get(Calendar.YEAR),
+                            utcCal.get(Calendar.MONTH),
+                            utcCal.get(Calendar.DAY_OF_MONTH),
+                            0, 0, 0
+                        )
+                        set(Calendar.MILLISECOND, 0)
+                    }
                     onDateSelected(localCal.timeInMillis)
                 }
             }) {

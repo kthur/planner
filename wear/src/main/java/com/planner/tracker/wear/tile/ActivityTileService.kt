@@ -1,6 +1,7 @@
 package com.planner.tracker.wear.tile
 
 import android.net.Uri
+import android.util.Log
 import androidx.wear.tiles.LayoutElementBuilders
 import androidx.wear.tiles.RequestBuilders
 import androidx.wear.tiles.ResourceBuilders
@@ -12,16 +13,35 @@ import com.google.android.gms.wearable.DataMapItem
 import com.google.android.gms.wearable.Wearable
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.SettableFuture
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 class ActivityTileService : TileService() {
+    companion object {
+        private const val TAG = "ActivityTileService"
+    }
+
+    private val executor: ExecutorService = Executors.newSingleThreadExecutor()
 
     override fun onTileRequest(
         requestParams: RequestBuilders.TileRequest
-    ): ListenableFuture<TileBuilders.Tile> = Futures.immediateFuture(buildTile())
+    ): ListenableFuture<TileBuilders.Tile> {
+        val future = SettableFuture.create<TileBuilders.Tile>()
+        executor.execute {
+            try {
+                future.set(buildTile())
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to build tile", e)
+                future.set(buildTileFallback())
+            }
+        }
+        return future
+    }
 
     private fun buildTile(): TileBuilders.Tile {
         var totalSeconds = 0
@@ -42,9 +62,16 @@ class ActivityTileService : TileService() {
                     goalPercent = dataMap.getInt("goal_percent", 0).coerceIn(0, 100)
                 }
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to read today summary for tile", e)
         }
 
+        return renderTile(totalSeconds, goalPercent, streak)
+    }
+
+    private fun buildTileFallback(): TileBuilders.Tile = renderTile(0, 0, 0)
+
+    private fun renderTile(totalSeconds: Int, goalPercent: Int, streak: Int): TileBuilders.Tile {
         val timeText = when {
             totalSeconds == 0 -> "0분"
             totalSeconds < 60 -> "${totalSeconds}초"
@@ -67,6 +94,7 @@ class ActivityTileService : TileService() {
 
         return TileBuilders.Tile.Builder()
             .setResourcesVersion("2")
+            .setFreshnessIntervalMillis(60 * 60 * 1000L)
             .setTimeline(timeline)
             .build()
     }
@@ -75,5 +103,10 @@ class ActivityTileService : TileService() {
         requestParams: RequestBuilders.ResourcesRequest
     ): ListenableFuture<ResourceBuilders.Resources> {
         return Futures.immediateFuture(ResourceBuilders.Resources.Builder().setVersion("2").build())
+    }
+
+    override fun onDestroy() {
+        executor.shutdownNow()
+        super.onDestroy()
     }
 }

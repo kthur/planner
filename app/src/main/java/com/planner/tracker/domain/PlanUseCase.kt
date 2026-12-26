@@ -1,12 +1,16 @@
 package com.planner.tracker.domain
 
+import com.planner.tracker.data.EntryDao
 import com.planner.tracker.data.Goal
 import com.planner.tracker.data.PlanItem
 import com.planner.tracker.data.PlanItemDao
 import com.planner.tracker.data.Repository
 import kotlinx.coroutines.flow.Flow
 
-class PlanUseCase(private val planItemDao: PlanItemDao) {
+class PlanUseCase(
+    private val planItemDao: PlanItemDao,
+    private val entryDao: EntryDao? = null
+) {
     fun observeForDate(dateMs: Long): Flow<List<PlanItem>> {
         val dayStart = Repository.getDayRange(dateMs).first
         return planItemDao.getByDate(dayStart)
@@ -83,7 +87,20 @@ class PlanUseCase(private val planItemDao: PlanItemDao) {
 
     suspend fun carryOverToDate(item: PlanItem, targetDateMs: Long) {
         val dayStart = Repository.getDayRange(targetDateMs).first
-        planItemDao.update(item.copy(date = dayStart, status = "PENDING", linkedEntryId = null))
+        val shiftedStart = item.scheduledStartTime?.let { TimeUtils.bindTimeToDate(dayStart, it) }
+        val shiftedEnd = if (item.scheduledStartTime != null && item.scheduledEndTime != null && shiftedStart != null) {
+            val durMs = (item.scheduledEndTime - item.scheduledStartTime).coerceAtLeast(0L)
+            shiftedStart + durMs
+        } else null
+        planItemDao.update(
+            item.copy(
+                date = dayStart,
+                scheduledStartTime = shiftedStart,
+                scheduledEndTime = shiftedEnd,
+                status = "PENDING",
+                linkedEntryId = null
+            )
+        )
     }
 
     suspend fun toggleDoneManual(item: PlanItem) {
@@ -97,7 +114,10 @@ class PlanUseCase(private val planItemDao: PlanItemDao) {
 
     suspend fun updateItem(item: PlanItem) = planItemDao.update(item)
 
-    suspend fun deleteItem(id: Long) = planItemDao.deleteById(id)
+    suspend fun deleteItem(id: Long) {
+        entryDao?.clearPlanItemId(id)
+        planItemDao.deleteById(id)
+    }
 
     suspend fun markDone(planItemId: Long, entryId: Long) = planItemDao.markDone(planItemId, entryId)
 

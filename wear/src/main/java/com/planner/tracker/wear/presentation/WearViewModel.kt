@@ -70,12 +70,38 @@ class WearViewModel(application: Application) : AndroidViewModel(application), D
     private val _currentStreak = MutableStateFlow(0)
     val currentStreak: StateFlow<Int> = _currentStreak
 
+    private val _selectedCategory = MutableStateFlow<WearCategory?>(null)
+    val selectedCategory: StateFlow<WearCategory?> = _selectedCategory
+
+    fun selectCategory(category: WearCategory) {
+        _selectedCategory.value = category
+    }
+
     init {
         Wearable.getDataClient(application).addListener(this)
         loadInitialState()
     }
 
     private fun todayKey(): String = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(Date())
+
+    private fun parseActiveCategories(dataMap: DataMap): Set<String> {
+        val jsonStr = dataMap.getString("categories_json", "")
+        if (jsonStr.isNotBlank()) {
+            try {
+                val arr = JSONArray(jsonStr)
+                return buildSet {
+                    for (i in 0 until arr.length()) {
+                        val item = arr.optString(i, "")
+                        if (item.isNotBlank()) add(item)
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to parse categories_json; falling back to legacy CSV", e)
+            }
+        }
+        val catStr = dataMap.getString("categories", "")
+        return if (catStr.isBlank()) emptySet() else catStr.split(",").filter { it.isNotBlank() }.toSet()
+    }
 
     private fun applyTrackingState(dataMap: DataMap) {
         val legacyTracking = dataMap.getBoolean("is_tracking", false)
@@ -96,8 +122,7 @@ class WearViewModel(application: Application) : AndroidViewModel(application), D
         _resumedAtEpochMs.value = fallbackEpoch
         _targetSec.value = dataMap.getInt("target_sec", 0)
         _note.value = dataMap.getString("note", "")
-        val catStr = dataMap.getString("categories", "")
-        _activeCategories.value = if (catStr.isBlank()) emptySet() else catStr.split(",").filter { it.isNotBlank() }.toSet()
+        _activeCategories.value = parseActiveCategories(dataMap)
         _categoryDisplays.value = dataMap.getString("category_displays", "")
     }
 
@@ -122,6 +147,7 @@ class WearViewModel(application: Application) : AndroidViewModel(application), D
             .addOnSuccessListener { item ->
                 if (item != null) applyTrackingState(DataMapItem.fromDataItem(item).dataMap)
             }
+            .addOnFailureListener { e -> Log.w(TAG, "Failed to load /tracking_state", e) }
 
         dataClient.getDataItem(Uri.Builder().scheme("wear").path("/categories").build())
             .addOnSuccessListener { item ->
@@ -130,11 +156,13 @@ class WearViewModel(application: Application) : AndroidViewModel(application), D
                     _categories.value = parseCategories(json)
                 }
             }
+            .addOnFailureListener { e -> Log.w(TAG, "Failed to load /categories", e) }
 
         dataClient.getDataItem(Uri.Builder().scheme("wear").path("/today_total_minutes").build())
             .addOnSuccessListener { item ->
                 if (item != null) applyTodaySummary(DataMapItem.fromDataItem(item).dataMap)
             }
+            .addOnFailureListener { e -> Log.w(TAG, "Failed to load /today_total_minutes", e) }
     }
 
     override fun onDataChanged(dataEvents: DataEventBuffer) {
@@ -158,13 +186,18 @@ class WearViewModel(application: Application) : AndroidViewModel(application), D
         try {
             val arr = JSONArray(jsonStr)
             for (i in 0 until arr.length()) {
-                val obj = arr.getJSONObject(i)
+                val obj = arr.optJSONObject(i) ?: continue
+                val name = obj.optString("name", "").trim()
+                if (name.isEmpty()) continue
+                val displayName = obj.optString("displayName", name).ifBlank { name }
+                val colorHex = obj.optString("colorHex", "FFFFFF").ifBlank { "FFFFFF" }
+                val entryType = obj.optString("entryType", "DURATION").ifBlank { "DURATION" }
                 list.add(
                     WearCategory(
-                        name = obj.getString("name"),
-                        displayName = obj.getString("displayName"),
-                        colorHex = obj.getString("colorHex"),
-                        entryType = obj.optString("entryType", "DURATION")
+                        name = name,
+                        displayName = displayName,
+                        colorHex = colorHex,
+                        entryType = entryType
                     )
                 )
             }
@@ -175,9 +208,11 @@ class WearViewModel(application: Application) : AndroidViewModel(application), D
     }
 
     fun startTracking(categories: Set<String>, categoryDisplays: String, note: String, timerMinutes: String) {
+        val categoriesJson = JSONArray().apply { categories.forEach { put(it) } }
         sendCommand(JSONObject().apply {
             put("command", "START")
             put("categories", categories.joinToString(","))
+            put("categories_json", categoriesJson.toString())
             put("category_displays", categoryDisplays)
             put("note", note)
             put("timer_minutes", timerMinutes)
@@ -234,9 +269,17 @@ class WearViewModel(application: Application) : AndroidViewModel(application), D
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val nodes = Tasks.await(Wearable.getNodeClient(getApplication<Application>()).connectedNodes)
+                if (nodes.isEmpty()) {
+                    Log.w(TAG, "No connected phone node for command=${payload.optString("command")}")
+                    return@launch
+                }
+                val bytes = payload.toString().toByteArray(Charsets.UTF_8)
                 for (node in nodes) {
                     Wearable.getMessageClient(getApplication<Application>())
-                        .sendMessage(node.id, "/tracking/command", payload.toString().toByteArray())
+                        .sendMessage(node.id, "/tracking/command", bytes)
+                        .addOnFailureListener { e ->
+                            Log.e(TAG, "Failed sending command to node ${node.id}", e)
+                        }
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Error in sendCommand", e)

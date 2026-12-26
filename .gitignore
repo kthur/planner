@@ -7,6 +7,8 @@
 /captures
 .externalNativeBuild
 .cxx
-local.properties
 /app/build
 /wear/build
+*.log
+*.keystore
+*.jks

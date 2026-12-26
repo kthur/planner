@@ -3,8 +3,6 @@
 
     <uses-feature android:name="android.hardware.type.watch" />
 
-    <uses-permission android:name="android.permission.WAKE_LOCK" />
-
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
@@ -16,6 +14,10 @@
         <uses-library
             android:name="com.google.android.wearable"
             android:required="false" />
+
+        <meta-data
+            android:name="com.google.android.wearable.standalone"
+            android:value="false" />
 
         <activity
             android:name="com.planner.tracker.wear.WearMainActivity"
@@ -41,7 +43,7 @@
             android:name=".tile.ActivityTileService"
             android:exported="true"
             android:label="Planner 활동 타일"
-            android:permission="com.google.android.wearable.permission.BIND_TILE">
+            android:permission="com.google.android.wearable.permission.BIND_TILE_PROVIDER">
             <intent-filter>
                 <action android:name="androidx.wear.tiles.action.BIND_TILE_PROVIDER" />
             </intent-filter>

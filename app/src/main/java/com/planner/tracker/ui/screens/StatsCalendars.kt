@@ -24,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -51,6 +52,15 @@ internal fun MonthCalendar(
     }
     val firstDayOfWeek = cal.get(Calendar.DAY_OF_WEEK) - 1
     val daysInMonth = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
+
+    val dayMillisList = remember(year, month, daysInMonth) {
+        val c = Calendar.getInstance()
+        (1..daysInMonth).map { d ->
+            c.set(year, month - 1, d, 0, 0, 0)
+            c.set(Calendar.MILLISECOND, 0)
+            c.timeInMillis
+        }
+    }
 
     Card(
         shape = RoundedCornerShape(16.dp),
@@ -81,10 +91,7 @@ internal fun MonthCalendar(
                             Spacer(modifier = Modifier.weight(1f))
                         } else {
                             val currentDay = day
-                            val dayMillis = Calendar.getInstance().apply {
-                                set(year, month - 1, currentDay, 0, 0, 0)
-                                set(Calendar.MILLISECOND, 0)
-                            }.timeInMillis
+                            val dayMillis = dayMillisList[currentDay - 1]
                             val categories = dailyCategoryMap[dayMillis]
                             val primaryCatColor = categories?.firstOrNull()?.let { firstCat ->
                                 categoryMap[firstCat]?.let { categoryColorFromHex(it.colorHex) } ?: Accent
@@ -137,7 +144,8 @@ internal fun HeatmapCalendar(
     year: Int,
     month: Int,
     monthlyDailyStats: List<DailyStat>,
-    showCountMode: Boolean = false
+    showCountMode: Boolean = false,
+    onDateClick: ((Long) -> Unit)? = null
 ) {
     val dayNames = listOf("월", "화", "수", "목", "금", "토", "일")
     val valueOf: (DailyStat) -> Int = { if (showCountMode) it.totalCount else it.totalSeconds }
@@ -157,6 +165,15 @@ internal fun HeatmapCalendar(
     }
     val startMs = remember(year, month) { Repository.getWeekRange(firstOfMonth.timeInMillis).first }
     val endMs = remember(year, month) { Repository.getMonthRange(year, month).second }
+
+    val dayMillisList = remember(year, month, daysInMonth) {
+        val c = Calendar.getInstance()
+        (1..daysInMonth).map { d ->
+            c.set(year, month - 1, d, 0, 0, 0)
+            c.set(Calendar.MILLISECOND, 0)
+            c.timeInMillis
+        }
+    }
 
     Card(
         shape = RoundedCornerShape(16.dp),
@@ -183,13 +200,25 @@ internal fun HeatmapCalendar(
             }
             Spacer(modifier = Modifier.height(4.dp))
 
-            val currentCal = Calendar.getInstance().apply { timeInMillis = startMs }
-            var week = 0
-            while (currentCal.timeInMillis <= endMs && week < 6) {
+            val cells = remember(startMs, endMs, year, month) {
+                val list = mutableListOf<Triple<Long, Int, Boolean>>()
+                val c = Calendar.getInstance().apply { timeInMillis = startMs }
+                var wk = 0
+                while (c.timeInMillis <= endMs && wk < 6) {
+                    repeat(7) {
+                        val dayMs = Repository.getDayRange(c.timeInMillis).first
+                        val inMonth = c.get(Calendar.YEAR) == year && c.get(Calendar.MONTH) + 1 == month
+                        list.add(Triple(dayMs, c.get(Calendar.DAY_OF_MONTH), inMonth))
+                        c.add(Calendar.DAY_OF_MONTH, 1)
+                    }
+                    wk++
+                }
+                list
+            }
+
+            cells.chunked(7).forEach { weekCells ->
                 Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    for (dow in 0 until 7) {
-                        val dayKey = Repository.getDayRange(currentCal.timeInMillis).first
-                        val isTargetMonth = (currentCal.get(Calendar.YEAR) == year && currentCal.get(Calendar.MONTH) + 1 == month)
+                    weekCells.forEach { (dayKey, dayOfMonth, isTargetMonth) ->
                         val value = if (isTargetMonth) (dailyMap[dayKey] ?: 0) else 0
                         val intensity = if (maxVal > 0) value.toFloat() / maxVal else 0f
                         val color = when {
@@ -200,26 +229,33 @@ internal fun HeatmapCalendar(
                             intensity < 0.75f -> Accent.copy(alpha = 0.65f)
                             else -> Accent.copy(alpha = 0.9f)
                         }
+                        val textColor = when {
+                            value <= 0 -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                            intensity >= 0.5f -> Color.White
+                            else -> MaterialTheme.colorScheme.onSurface
+                        }
                         Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .aspectRatio(1f)
                                 .clip(RoundedCornerShape(4.dp))
-                                .background(color),
+                                .background(color)
+                                .then(
+                                    if (isTargetMonth && onDateClick != null) Modifier.clickable { onDateClick(dayKey) }
+                                    else Modifier
+                                ),
                             contentAlignment = Alignment.Center
                         ) {
                             if (isTargetMonth) {
                                 Text(
-                                    text = currentCal.get(Calendar.DAY_OF_MONTH).toString(),
+                                    text = dayOfMonth.toString(),
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (value > 0) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                                    color = textColor
                                 )
                             }
                         }
-                        currentCal.add(Calendar.DAY_OF_MONTH, 1)
                     }
                 }
-                week++
             }
 
             Spacer(modifier = Modifier.height(8.dp))

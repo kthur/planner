@@ -53,6 +53,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -74,6 +75,7 @@ import com.planner.tracker.domain.TimeUtils
 import com.planner.tracker.ui.screens.LocationRow
 import com.planner.tracker.ui.theme.Accent
 import com.planner.tracker.util.LocationResult
+import kotlinx.coroutines.launch
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
@@ -132,6 +134,7 @@ fun QuickRecordBottomSheet(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     var mode by remember(initialMode) { mutableStateOf(initialMode) }
@@ -201,13 +204,20 @@ fun QuickRecordBottomSheet(
 
     val galleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
         if (uri != null) {
-            val dir = File(context.filesDir, "photos").apply { if (!exists()) mkdirs() }
-            val dest = File(dir, "photo_${System.currentTimeMillis()}.jpg")
-            runCatching {
-                context.contentResolver.openInputStream(uri)?.use { input ->
-                    FileOutputStream(dest).use { output -> input.copyTo(output) }
+            scope.launch {
+                val savedName = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val dir = File(context.filesDir, "photos").apply { if (!exists()) mkdirs() }
+                    val dest = File(dir, "photo_${System.currentTimeMillis()}.jpg")
+                    runCatching {
+                        context.contentResolver.openInputStream(uri)?.use { input ->
+                            FileOutputStream(dest).use { output -> input.copyTo(output) }
+                        }
+                        dest.name
+                    }.onFailure {
+                        if (dest.exists()) dest.delete()
+                    }.getOrNull()
                 }
-                photoUri = dest.name
+                if (savedName != null) photoUri = savedName
             }
         }
     }
@@ -544,8 +554,14 @@ fun QuickRecordBottomSheet(
                                     onClick = { photoUri = null },
                                     modifier = Modifier.align(Alignment.TopEnd).background(Color.Black.copy(alpha = 0.5f))
                                 ) {
-                                    Icon(Icons.Default.Close, contentDescription = "삭제", tint = Color.White)
+                                    Icon(Icons.Default.Close, contentDescription = "첨부 사진 삭제", tint = Color.White)
                                 }
+                            }
+                        } else {
+                            OutlinedButton(onClick = { showPhotoDialog = true }, modifier = Modifier.fillMaxWidth()) {
+                                Icon(Icons.Default.AddAPhoto, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("사진 파일 없음 · 다시 첨부")
                             }
                         }
                     } else {

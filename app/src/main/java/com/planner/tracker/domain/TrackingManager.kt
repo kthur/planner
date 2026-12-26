@@ -2,6 +2,7 @@ package com.planner.tracker.domain
 
 import android.content.Context
 import android.content.Intent
+import android.util.Log
 import com.planner.tracker.TrackerService
 import com.planner.tracker.data.ActiveTimerState
 import com.planner.tracker.data.UserPreferencesRepository
@@ -15,16 +16,31 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.json.JSONArray
+import java.util.concurrent.atomic.AtomicLong
 
 class TrackingManager(
     private val context: Context,
     private val prefsRepo: UserPreferencesRepository
 ) {
+    companion object {
+        private const val TAG = "TrackingManager"
+        private const val MAX_TIMER_MINUTES = 10_080L
+    }
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val persistMutex = Mutex()
+    private val mutationVersion = AtomicLong(0L)
+    private var lastAlarmWallClock: Long = -1L
     private var tickJob: Job? = null
 
     private val _timerState = MutableStateFlow(ActiveTimerState())
     val timerState: StateFlow<ActiveTimerState> = _timerState.asStateFlow()
+
+    private val _hasLoaded = MutableStateFlow(false)
+    val hasLoaded: StateFlow<Boolean> = _hasLoaded.asStateFlow()
 
     private val _elapsedSeconds = MutableStateFlow(0L)
     val elapsedSeconds: StateFlow<Long> = _elapsedSeconds.asStateFlow()
@@ -35,6 +51,7 @@ class TrackingManager(
     init {
         scope.launch {
             prefsRepo.activeTimerFlow.collect { state ->
+                _hasLoaded.value = true
                 _timerState.value = state
                 when (state.status) {
                     ActiveTimerState.STATUS_RUNNING -> {
@@ -47,6 +64,7 @@ class TrackingManager(
                     else -> {
                         stopTicking()
                         _elapsedSeconds.value = 0L
+                        _alarmTriggered.value = false
                     }
                 }
             }
@@ -60,7 +78,10 @@ class TrackingManager(
                 val secs = state.currentElapsedSeconds(System.currentTimeMillis())
                 _elapsedSeconds.value = secs
                 if (state.targetSeconds > 0 && secs >= state.targetSeconds) {
-                    _alarmTriggered.value = true
+                    if (lastAlarmWallClock != state.startedWallClock) {
+                        lastAlarmWallClock = state.startedWallClock
+                        _alarmTriggered.value = true
+                    }
                     break
                 }
                 delay(1000L)
@@ -73,6 +94,22 @@ class TrackingManager(
         tickJob = null
     }
 
+    private fun persistAndSync(state: ActiveTimerState?, clear: Boolean = false) {
+        val version = mutationVersion.incrementAndGet()
+        scope.launch(Dispatchers.IO) {
+            persistMutex.withLock {
+                if (version < mutationVersion.get() && !clear) return@withLock
+                if (clear) {
+                    prefsRepo.clearActiveTimer()
+                    WearDataManager.syncTrackingState(context, ActiveTimerState())
+                } else if (state != null) {
+                    prefsRepo.saveActiveTimer(state)
+                    WearDataManager.syncTrackingState(context, state)
+                }
+            }
+        }
+    }
+
     fun start(
         categories: Set<String>,
         categoryDisplays: String,
@@ -83,7 +120,7 @@ class TrackingManager(
         planItemId: Long? = null
     ) {
         val now = System.currentTimeMillis()
-        val targetSec = (timerMinutes.toIntOrNull() ?: 0).coerceAtLeast(0) * 60
+        val targetSec = (timerMinutes.toLongOrNull() ?: 0L).coerceIn(0L, MAX_TIMER_MINUTES).toInt() * 60
         val newState = ActiveTimerState(
             status = ActiveTimerState.STATUS_RUNNING,
             accumulatedSeconds = 0L,
@@ -97,16 +134,14 @@ class TrackingManager(
             note = note,
             photoUri = photoUri
         )
+        lastAlarmWallClock = -1L
         _timerState.value = newState
         _elapsedSeconds.value = 0L
         _alarmTriggered.value = false
         startTicking(newState)
 
-        scope.launch(Dispatchers.IO) {
-            prefsRepo.saveActiveTimer(newState)
-        }
+        persistAndSync(newState)
         sendServiceIntent(TrackerService.ACTION_START, newState)
-        WearDataManager.syncTrackingState(context, newState)
     }
 
     fun pause() {
@@ -120,13 +155,11 @@ class TrackingManager(
         )
         _timerState.value = paused
         _elapsedSeconds.value = accumulated
+        _alarmTriggered.value = false
         stopTicking()
 
-        scope.launch(Dispatchers.IO) {
-            prefsRepo.saveActiveTimer(paused)
-        }
+        persistAndSync(paused)
         sendServiceIntent(TrackerService.ACTION_PAUSE, paused)
-        WearDataManager.syncTrackingState(context, paused)
     }
 
     fun resume() {
@@ -140,15 +173,12 @@ class TrackingManager(
         _timerState.value = resumed
         startTicking(resumed)
 
-        scope.launch(Dispatchers.IO) {
-            prefsRepo.saveActiveTimer(resumed)
-        }
+        persistAndSync(resumed)
         sendServiceIntent(TrackerService.ACTION_RESUME, resumed)
-        WearDataManager.syncTrackingState(context, resumed)
     }
 
     /**
-     * Snapshot the current elapsed duration and timing metadata without clearing until confirmed or discarded.
+     * Snapshot the current elapsed duration and timing metadata without clearing until DB save succeeds.
      */
     fun snapshotStop(): ActiveTimerState {
         val current = _timerState.value
@@ -158,18 +188,20 @@ class TrackingManager(
 
     fun finishAndClear() {
         stopTicking()
+        lastAlarmWallClock = -1L
         val idle = ActiveTimerState()
         _timerState.value = idle
         _elapsedSeconds.value = 0L
         _alarmTriggered.value = false
-        scope.launch(Dispatchers.IO) {
-            prefsRepo.clearActiveTimer()
-        }
+        persistAndSync(null, clear = true)
         val stopIntent = Intent(context, TrackerService::class.java).apply {
             action = TrackerService.ACTION_STOP
         }
-        context.startService(stopIntent)
-        WearDataManager.syncTrackingState(context, idle)
+        try {
+            context.startService(stopIntent)
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to stop TrackerService from current state", e)
+        }
     }
 
     fun updateNote(note: String) {
@@ -177,11 +209,8 @@ class TrackingManager(
         if (!current.isActive) return
         val updated = current.copy(note = note)
         _timerState.value = updated
-        scope.launch(Dispatchers.IO) {
-            prefsRepo.saveActiveTimer(updated)
-        }
+        persistAndSync(updated)
         sendServiceIntent(TrackerService.ACTION_UPDATE_NOTE, updated)
-        WearDataManager.syncTrackingState(context, updated)
     }
 
     fun updateCategories(categories: Set<String>, categoryDisplays: String) {
@@ -189,11 +218,8 @@ class TrackingManager(
         if (!current.isActive) return
         val updated = current.copy(categories = categories, categoryDisplays = categoryDisplays)
         _timerState.value = updated
-        scope.launch(Dispatchers.IO) {
-            prefsRepo.saveActiveTimer(updated)
-        }
+        persistAndSync(updated)
         sendServiceIntent(TrackerService.ACTION_UPDATE_CATEGORIES, updated)
-        WearDataManager.syncTrackingState(context, updated)
     }
 
     fun clearAlarm() {
@@ -201,15 +227,19 @@ class TrackingManager(
     }
 
     private fun sendServiceIntent(action: String, state: ActiveTimerState) {
+        val categoriesJson = JSONArray().apply { state.categories.forEach { put(it) } }.toString()
         val intent = Intent(context, TrackerService::class.java).apply {
             this.action = action
             putExtra(TrackerService.EXTRA_NOTE, state.note)
             putExtra(TrackerService.EXTRA_CATEGORIES, state.categories.joinToString(","))
+            putExtra(TrackerService.EXTRA_CATEGORIES_JSON, categoriesJson)
             putExtra(TrackerService.EXTRA_CATEGORY_DISPLAYS, state.categoryDisplays)
             putExtra(TrackerService.EXTRA_TARGET_SEC, state.targetSeconds)
             putExtra(TrackerService.EXTRA_ACCUMULATED_SEC, state.accumulatedSeconds)
             putExtra(TrackerService.EXTRA_RESUMED_AT_EPOCH, state.resumedAtEpochMs)
+            putExtra(TrackerService.EXTRA_STARTED_WALL_CLOCK, state.startedWallClock)
             putExtra(TrackerService.EXTRA_STATUS, state.status)
+            putExtra(TrackerService.EXTRA_SKIP_PERSIST, true)
         }
         try {
             if (action == TrackerService.ACTION_START || action == TrackerService.ACTION_RESUME) {
@@ -217,10 +247,12 @@ class TrackingManager(
             } else {
                 context.startService(intent)
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.w(TAG, "Primary service dispatch failed for action=$action", e)
             try {
                 context.startService(intent)
-            } catch (_: Exception) {
+            } catch (fallbackErr: Exception) {
+                Log.w(TAG, "Fallback service dispatch failed for action=$action", fallbackErr)
             }
         }
     }

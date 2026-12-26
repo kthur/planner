@@ -1,6 +1,7 @@
 package com.planner.tracker.wear.complication
 
 import android.net.Uri
+import android.util.Log
 import androidx.wear.watchface.complications.data.ComplicationData
 import androidx.wear.watchface.complications.data.ComplicationType
 import androidx.wear.watchface.complications.data.PlainComplicationText
@@ -10,12 +11,17 @@ import androidx.wear.watchface.complications.datasource.SuspendingComplicationDa
 import com.google.android.gms.tasks.Tasks
 import com.google.android.gms.wearable.DataMapItem
 import com.google.android.gms.wearable.Wearable
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 class TodayTimeComplicationService : SuspendingComplicationDataSourceService() {
+    companion object {
+        private const val TAG = "TodayTimeComplication"
+    }
 
     override fun getPreviewData(type: ComplicationType): ComplicationData? {
         if (type != ComplicationType.SHORT_TEXT) return null
@@ -32,19 +38,22 @@ class TodayTimeComplicationService : SuspendingComplicationDataSourceService() {
         var goalPercent = 0
         val todayKey = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(Date())
 
-        try {
-            val dataClient = Wearable.getDataClient(this)
-            val uri = Uri.Builder().scheme("wear").path("/today_total_minutes").build()
-            val dataItem = Tasks.await(dataClient.getDataItem(uri), 2, TimeUnit.SECONDS)
-            if (dataItem != null) {
-                val dataMap = DataMapItem.fromDataItem(dataItem).dataMap
-                val remoteDay = dataMap.getString("day_key", "")
-                if (remoteDay.isEmpty() || remoteDay == todayKey) {
-                    totalSeconds = dataMap.getInt("total_seconds", dataMap.getInt("total_minutes", 0) * 60).coerceAtLeast(0)
-                    goalPercent = dataMap.getInt("goal_percent", 0).coerceIn(0, 100)
+        withContext(Dispatchers.IO) {
+            try {
+                val dataClient = Wearable.getDataClient(applicationContext)
+                val uri = Uri.Builder().scheme("wear").path("/today_total_minutes").build()
+                val dataItem = Tasks.await(dataClient.getDataItem(uri), 2, TimeUnit.SECONDS)
+                if (dataItem != null) {
+                    val dataMap = DataMapItem.fromDataItem(dataItem).dataMap
+                    val remoteDay = dataMap.getString("day_key", "")
+                    if (remoteDay.isEmpty() || remoteDay == todayKey) {
+                        totalSeconds = dataMap.getInt("total_seconds", dataMap.getInt("total_minutes", 0) * 60).coerceAtLeast(0)
+                        goalPercent = dataMap.getInt("goal_percent", 0).coerceIn(0, 100)
+                    }
                 }
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to read today summary for complication", e)
             }
-        } catch (_: Exception) {
         }
 
         val compact = when {

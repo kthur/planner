@@ -199,6 +199,22 @@ fun CategoryManageDialog(
     var editColor by remember { mutableStateOf(categoryPresetColors.first()) }
     var editEntryType by remember { mutableStateOf("DURATION") }
     var isAdding by remember { mutableStateOf(false) }
+    var pendingArchiveCat by remember { mutableStateOf<CategoryEntity?>(null) }
+
+    pendingArchiveCat?.let { cat ->
+        AlertDialog(
+            onDismissRequest = { pendingArchiveCat = null },
+            title = { Text("카테고리 보관") },
+            text = { Text("'${cat.displayName}' 카테고리를 보관할까요? 기존 기록·통계는 그대로 유지되며 나중에 복구할 수 있습니다.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    onArchive(cat.name)
+                    pendingArchiveCat = null
+                }) { Text("보관", color = Accent) }
+            },
+            dismissButton = { TextButton(onClick = { pendingArchiveCat = null }) { Text("취소") } }
+        )
+    }
 
     fun startAdd() {
         isAdding = true; editTarget = null; editDisplay = ""; editColor = categoryPresetColors.first(); editEntryType = "DURATION"
@@ -239,8 +255,8 @@ fun CategoryManageDialog(
                                 IconButton(onClick = { startEdit(cat) }, modifier = Modifier.size(28.dp)) {
                                     Icon(Icons.Default.Edit, contentDescription = "수정", modifier = Modifier.size(16.dp))
                                 }
-                                IconButton(onClick = { onArchive(cat.name) }, modifier = Modifier.size(28.dp)) {
-                                    Icon(Icons.Default.Archive, contentDescription = "보관", tint = Accent, modifier = Modifier.size(16.dp))
+                                IconButton(onClick = { pendingArchiveCat = cat }, modifier = Modifier.size(36.dp)) {
+                                    Icon(Icons.Default.Archive, contentDescription = "카테고리 보관", tint = Accent, modifier = Modifier.size(16.dp))
                                 }
                             }
                         }
@@ -344,15 +360,16 @@ fun CategoryManageDialog(
                     Spacer(Modifier.height(8.dp))
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         TextButton(onClick = { editTarget = null; isAdding = false }) { Text("취소") }
-                        TextButton(onClick = {
-                            if (editDisplay.isNotBlank()) {
+                        TextButton(
+                            enabled = editDisplay.isNotBlank(),
+                            onClick = {
                                 if (isAdding) onAdd(editDisplay.trim(), editColor, editEntryType)
                                 else editTarget?.let {
                                     onUpdate(it.copy(displayName = editDisplay.trim(), colorHex = editColor, entryType = editEntryType))
                                 }
                                 editTarget = null; isAdding = false
                             }
-                        }) { Text("저장") }
+                        ) { Text("저장") }
                     }
                 } else {
                     TextButton(onClick = { startAdd() }, modifier = Modifier.fillMaxWidth()) {

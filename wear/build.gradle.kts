@@ -27,12 +27,12 @@ val hasCiSigning = signingStorePath != null &&
 
 android {
     namespace = "com.planner.tracker.wear"
-    compileSdk = 34
+    compileSdk = 35
 
     defaultConfig {
         applicationId = "com.planner.tracker" // Must match handheld appId for data layer connection
         minSdk = 26
-        targetSdk = 34
+        targetSdk = 35
         versionCode = ciVersionCode
         versionName = ciVersionName
     }
@@ -50,13 +50,13 @@ android {
 
     buildTypes {
         debug {
-            applicationIdSuffix = ".wear"
             if (hasCiSigning) {
                 signingConfig = signingConfigs.getByName("ciSigning")
             }
         }
         release {
             isMinifyEnabled = false
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = if (hasCiSigning) {
                 signingConfigs.getByName("ciSigning")
             } else {
@@ -111,6 +111,8 @@ dependencies {
     implementation("androidx.wear.tiles:tiles:1.2.0")
     implementation("androidx.wear.watchface:watchface-complications-data-source-ktx:1.1.1")
     implementation("com.google.guava:guava:31.1-android")
+
+    testImplementation("junit:junit:4.13.2")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

@@ -17,6 +17,12 @@ class Repository(
     fun getEntriesWithSpillover(dayStart: Long, dayEnd: Long): Flow<List<Entry>> =
         entryDao.getEntriesWithSpillover(dayStart, dayEnd)
 
+    suspend fun getEntriesWithSpilloverOnce(dayStart: Long, dayEnd: Long): List<Entry> =
+        entryDao.getEntriesWithSpilloverOnce(dayStart, dayEnd)
+
+    suspend fun deletePendingDeletesBySyncId(syncId: String) =
+        entryDao.deletePendingDeletesBySyncId(syncId)
+
     fun getEntriesBetween(start: Long, end: Long): Flow<List<Entry>> =
         entryDao.getEntriesBetween(start, end)
 
@@ -88,6 +94,16 @@ class Repository(
     suspend fun getCategoryByName(name: String): CategoryEntity? = categoryDao.getByName(name)
 
     suspend fun upsertCategory(category: CategoryEntity) = categoryDao.upsert(category)
+
+    suspend fun upsertCategoryPreservingDefault(category: CategoryEntity) {
+        val existing = categoryDao.getByName(category.name)
+        val merged = if (existing != null) {
+            category.copy(isDefault = existing.isDefault)
+        } else {
+            category
+        }
+        categoryDao.upsert(merged)
+    }
 
     suspend fun deleteCategory(name: String) = categoryDao.archive(name)
 

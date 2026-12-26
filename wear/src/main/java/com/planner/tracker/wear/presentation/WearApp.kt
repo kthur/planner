@@ -1,6 +1,5 @@
 package com.planner.tracker.wear.presentation
 
-import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,6 +25,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -43,6 +43,7 @@ import androidx.wear.compose.material.Chip
 import androidx.wear.compose.material.ChipDefaults
 import androidx.wear.compose.material.CircularProgressIndicator
 import androidx.wear.compose.material.Icon
+import androidx.wear.compose.material.PositionIndicator
 import androidx.wear.compose.material.Scaffold
 import androidx.wear.compose.material.ScalingLazyColumn
 import androidx.wear.compose.material.Text
@@ -50,10 +51,12 @@ import androidx.wear.compose.material.TimeText
 import androidx.wear.compose.material.Vignette
 import androidx.wear.compose.material.VignettePosition
 import androidx.wear.compose.material.items
+import androidx.wear.compose.material.rememberScalingLazyListState
 import androidx.wear.compose.navigation.SwipeDismissableNavHost
 import androidx.wear.compose.navigation.composable
 import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
 import kotlinx.coroutines.delay
+import java.util.Locale
 
 private val NavyBackground = Color(0xFF1A1A2E)
 private val CardBackground = Color(0xFF1E2A4A)
@@ -69,7 +72,7 @@ fun parseCategoryColor(colorHex: String?): Color {
     }
 }
 
-private fun formatDurationShort(totalSeconds: Int): String {
+internal fun formatDurationShort(totalSeconds: Int): String {
     val sec = totalSeconds.coerceAtLeast(0)
     return when {
         sec == 0 -> "0분"
@@ -142,56 +145,63 @@ fun WearApp(viewModel: WearViewModel = viewModel()) {
                 val action = backStackEntry.arguments?.getString("action") ?: "track"
                 CategorySelectScreen(
                     viewModel = viewModel,
+                    timerOnly = action == "track",
                     onCategorySelected = { category ->
-                        val n = Uri.encode(category.name)
-                        val d = Uri.encode(category.displayName)
-                        val c = Uri.encode(category.colorHex)
+                        viewModel.selectCategory(category)
                         if (action == "track") {
-                            navController.navigate("config_timer/$n/$d/$c")
+                            navController.navigate("config_timer")
                         } else {
                             when (category.entryType) {
-                                "COUNT" -> navController.navigate("quick_count/$n/$d/$c")
-                                "EVENT" -> navController.navigate("quick_event/$n/$d/$c")
-                                else -> navController.navigate("quick_log/$n/$d/$c")
+                                "COUNT" -> navController.navigate("quick_count")
+                                "EVENT" -> navController.navigate("quick_event")
+                                else -> navController.navigate("quick_log")
                             }
                         }
                     }
                 )
             }
-            composable("config_timer/{catName}/{catDisplay}/{colorHex}") { entry ->
-                val catName = Uri.decode(entry.arguments?.getString("catName").orEmpty())
-                val catDisplay = Uri.decode(entry.arguments?.getString("catDisplay").orEmpty())
-                val colorHex = Uri.decode(entry.arguments?.getString("colorHex") ?: "FFFFFF")
-                TimerConfigScreen(catDisplay, colorHex) { durationMins ->
-                    viewModel.startTracking(setOf(catName), catDisplay, "", durationMins)
-                    navController.popBackStack("main", false)
+            composable("config_timer") {
+                val cat = viewModel.selectedCategory.collectAsState().value
+                if (cat == null) {
+                    LaunchedEffect(Unit) { navController.popBackStack("main", false) }
+                } else {
+                    TimerConfigScreen(cat.displayName, cat.colorHex) { durationMins ->
+                        viewModel.startTracking(setOf(cat.name), cat.displayName, "", durationMins)
+                        navController.popBackStack("main", false)
+                    }
                 }
             }
-            composable("quick_log/{catName}/{catDisplay}/{colorHex}") { entry ->
-                val catName = Uri.decode(entry.arguments?.getString("catName").orEmpty())
-                val catDisplay = Uri.decode(entry.arguments?.getString("catDisplay").orEmpty())
-                val colorHex = Uri.decode(entry.arguments?.getString("colorHex") ?: "FFFFFF")
-                QuickLogScreen(catDisplay, colorHex) { mins ->
-                    viewModel.quickLog(catName, mins, "Watch Quick Log")
-                    navController.popBackStack("main", false)
+            composable("quick_log") {
+                val cat = viewModel.selectedCategory.collectAsState().value
+                if (cat == null) {
+                    LaunchedEffect(Unit) { navController.popBackStack("main", false) }
+                } else {
+                    QuickLogScreen(cat.displayName, cat.colorHex) { mins ->
+                        viewModel.quickLog(cat.name, mins, "Watch Quick Log")
+                        navController.popBackStack("main", false)
+                    }
                 }
             }
-            composable("quick_count/{catName}/{catDisplay}/{colorHex}") { entry ->
-                val catName = Uri.decode(entry.arguments?.getString("catName").orEmpty())
-                val catDisplay = Uri.decode(entry.arguments?.getString("catDisplay").orEmpty())
-                val colorHex = Uri.decode(entry.arguments?.getString("colorHex") ?: "FFFFFF")
-                QuickCountScreen(catDisplay, colorHex) { cnt ->
-                    viewModel.quickLogCount(catName, cnt, "Watch Count")
-                    navController.popBackStack("main", false)
+            composable("quick_count") {
+                val cat = viewModel.selectedCategory.collectAsState().value
+                if (cat == null) {
+                    LaunchedEffect(Unit) { navController.popBackStack("main", false) }
+                } else {
+                    QuickCountScreen(cat.displayName, cat.colorHex) { cnt ->
+                        viewModel.quickLogCount(cat.name, cnt, "Watch Count")
+                        navController.popBackStack("main", false)
+                    }
                 }
             }
-            composable("quick_event/{catName}/{catDisplay}/{colorHex}") { entry ->
-                val catName = Uri.decode(entry.arguments?.getString("catName").orEmpty())
-                val catDisplay = Uri.decode(entry.arguments?.getString("catDisplay").orEmpty())
-                val colorHex = Uri.decode(entry.arguments?.getString("colorHex") ?: "FFFFFF")
-                QuickEventScreen(catDisplay, colorHex) {
-                    viewModel.quickLogEvent(catName, "Watch Event")
-                    navController.popBackStack("main", false)
+            composable("quick_event") {
+                val cat = viewModel.selectedCategory.collectAsState().value
+                if (cat == null) {
+                    LaunchedEffect(Unit) { navController.popBackStack("main", false) }
+                } else {
+                    QuickEventScreen(cat.displayName, cat.colorHex) {
+                        viewModel.quickLogEvent(cat.name, "Watch Event")
+                        navController.popBackStack("main", false)
+                    }
                 }
             }
         }
@@ -214,6 +224,11 @@ fun MainScreen(viewModel: WearViewModel, onNavigateToSelectCategory: (String) ->
     val isActive = timerStatus == WearViewModel.STATUS_RUNNING || timerStatus == WearViewModel.STATUS_PAUSED
     val isPaused = timerStatus == WearViewModel.STATUS_PAUSED
     val elapsedSeconds = rememberWallClockTickSeconds(timerStatus, accumulatedSeconds, resumedAtEpochMs, targetSec)
+    var confirmCancel by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isActive) {
+        if (!isActive) confirmCancel = false
+    }
 
     Box(modifier = Modifier.fillMaxSize().padding(12.dp), contentAlignment = Alignment.Center) {
         if (isActive) {
@@ -249,31 +264,55 @@ fun MainScreen(viewModel: WearViewModel, onNavigateToSelectCategory: (String) ->
                 val hrs = elapsedSeconds / 3600
                 val mins = (elapsedSeconds % 3600) / 60
                 val secs = elapsedSeconds % 60
-                val timeStr = if (hrs > 0) String.format("%d:%02d:%02d", hrs, mins, secs) else String.format("%02d:%02d", mins, secs)
+                val timeStr = if (hrs > 0) String.format(Locale.ROOT, "%d:%02d:%02d", hrs, mins, secs) else String.format(Locale.ROOT, "%02d:%02d", mins, secs)
                 Text(timeStr, fontSize = 23.sp, fontWeight = FontWeight.Black, color = Color.White)
 
                 Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Button(
-                        onClick = { if (isPaused) viewModel.resumeTracking() else viewModel.pauseTracking() },
-                        colors = ButtonDefaults.buttonColors(backgroundColor = if (isPaused) Color(0xFF4CAF50) else Color(0xFFFF9800)),
-                        modifier = Modifier.size(34.dp)
-                    ) {
-                        Icon(if (isPaused) Icons.Default.PlayArrow else Icons.Default.Pause, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                if (confirmCancel) {
+                    Text("측정을 취소할까요?", fontSize = 11.sp, color = Color(0xFFFF8A80), fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(4.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Button(
+                            onClick = { confirmCancel = false },
+                            colors = ButtonDefaults.buttonColors(backgroundColor = Color.DarkGray),
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Text("유지", fontSize = 9.sp, color = Color.White)
+                        }
+                        Button(
+                            onClick = {
+                                confirmCancel = false
+                                viewModel.cancelTracking()
+                            },
+                            colors = ButtonDefaults.buttonColors(backgroundColor = AccentColor),
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Text("취소", fontSize = 9.sp, color = Color.White)
+                        }
                     }
-                    Button(
-                        onClick = { viewModel.stopTracking() },
-                        colors = ButtonDefaults.buttonColors(backgroundColor = AccentColor),
-                        modifier = Modifier.size(34.dp)
-                    ) {
-                        Icon(Icons.Default.Stop, contentDescription = "Stop", tint = Color.White, modifier = Modifier.size(16.dp))
-                    }
-                    Button(
-                        onClick = { viewModel.cancelTracking() },
-                        colors = ButtonDefaults.buttonColors(backgroundColor = Color.DarkGray),
-                        modifier = Modifier.size(34.dp)
-                    ) {
-                        Icon(Icons.Default.Close, contentDescription = "Cancel", tint = Color.White, modifier = Modifier.size(16.dp))
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Button(
+                            onClick = { if (isPaused) viewModel.resumeTracking() else viewModel.pauseTracking() },
+                            colors = ButtonDefaults.buttonColors(backgroundColor = if (isPaused) Color(0xFF4CAF50) else Color(0xFFFF9800)),
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(if (isPaused) Icons.Default.PlayArrow else Icons.Default.Pause, contentDescription = if (isPaused) "재개" else "일시정지", tint = Color.White, modifier = Modifier.size(16.dp))
+                        }
+                        Button(
+                            onClick = { viewModel.stopTracking() },
+                            colors = ButtonDefaults.buttonColors(backgroundColor = AccentColor),
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(Icons.Default.Stop, contentDescription = "Stop", tint = Color.White, modifier = Modifier.size(16.dp))
+                        }
+                        Button(
+                            onClick = { confirmCancel = true },
+                            colors = ButtonDefaults.buttonColors(backgroundColor = Color.DarkGray),
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = "Cancel", tint = Color.White, modifier = Modifier.size(16.dp))
+                        }
                     }
                 }
             }
@@ -307,35 +346,54 @@ fun MainScreen(viewModel: WearViewModel, onNavigateToSelectCategory: (String) ->
 }
 
 @Composable
-fun CategorySelectScreen(viewModel: WearViewModel, onCategorySelected: (WearCategory) -> Unit) {
-    val categories by viewModel.categories.collectAsState()
-    ScalingLazyColumn(
-        modifier = Modifier.fillMaxSize().background(NavyBackground),
-        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        item {
-            Text("카테고리 선택", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.LightGray, modifier = Modifier.padding(bottom = 8.dp))
-        }
-        if (categories.isEmpty()) {
+fun CategorySelectScreen(
+    viewModel: WearViewModel,
+    timerOnly: Boolean = false,
+    onCategorySelected: (WearCategory) -> Unit
+) {
+    val allCategories by viewModel.categories.collectAsState()
+    val categories = remember(allCategories, timerOnly) {
+        if (timerOnly) allCategories.filter { it.entryType == "DURATION" || it.entryType == "BOTH" }
+        else allCategories
+    }
+    val listState = rememberScalingLazyListState()
+    Box(modifier = Modifier.fillMaxSize().background(NavyBackground)) {
+        ScalingLazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
             item {
-                Text("동기화된 카테고리가 없습니다.\n모바일 앱을 열어주세요.", fontSize = 11.sp, color = Color.Gray, textAlign = TextAlign.Center)
+                Text("카테고리 선택", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.LightGray, modifier = Modifier.padding(bottom = 8.dp))
             }
-        } else {
-            items(categories) { category ->
-                val typeTag = when (category.entryType) {
-                    "COUNT" -> " #"
-                    "EVENT" -> " 📍"
-                    else -> ""
+            if (categories.isEmpty()) {
+                item {
+                    Text(
+                        text = if (allCategories.isEmpty()) "동기화된 카테고리가 없습니다.\n모바일 앱을 열어주세요."
+                        else "시간 측정 가능한 카테고리가 없습니다.",
+                        fontSize = 11.sp,
+                        color = Color.Gray,
+                        textAlign = TextAlign.Center
+                    )
                 }
-                Chip(
-                    onClick = { onCategorySelected(category) },
-                    label = { Text("${category.displayName}$typeTag", color = Color.White, fontWeight = FontWeight.Bold) },
-                    colors = ChipDefaults.chipColors(backgroundColor = CardBackground),
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
-                )
+            } else {
+                items(categories) { category ->
+                    val typeTag = when (category.entryType) {
+                        "COUNT" -> " #"
+                        "EVENT" -> " 📍"
+                        else -> ""
+                    }
+                    Chip(
+                        onClick = { onCategorySelected(category) },
+                        label = { Text("${category.displayName}$typeTag", color = Color.White, fontWeight = FontWeight.Bold) },
+                        colors = ChipDefaults.chipColors(backgroundColor = CardBackground),
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
+                    )
+                }
             }
         }
+        PositionIndicator(scalingLazyListState = listState)
     }
 }
 
@@ -343,20 +401,25 @@ fun CategorySelectScreen(viewModel: WearViewModel, onCategorySelected: (WearCate
 fun TimerConfigScreen(categoryDisplay: String, colorHex: String, onStart: (String) -> Unit) {
     val catColor = parseCategoryColor(colorHex)
     val durations = listOf("0" to "제한 없음", "15" to "15분", "25" to "25분", "30" to "30분", "60" to "1시간", "90" to "1.5시간")
-    ScalingLazyColumn(
-        modifier = Modifier.fillMaxSize().background(NavyBackground),
-        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        item { Text("[$categoryDisplay] 타이머", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = catColor, modifier = Modifier.padding(bottom = 8.dp)) }
-        items(durations) { (valStr, displayStr) ->
-            Chip(
-                onClick = { onStart(valStr) },
-                label = { Text(displayStr, fontWeight = FontWeight.Medium) },
-                colors = ChipDefaults.chipColors(backgroundColor = CardBackground),
-                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
-            )
+    val listState = rememberScalingLazyListState()
+    Box(modifier = Modifier.fillMaxSize().background(NavyBackground)) {
+        ScalingLazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            item { Text("[$categoryDisplay] 타이머", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = catColor, modifier = Modifier.padding(bottom = 8.dp)) }
+            items(durations) { (valStr, displayStr) ->
+                Chip(
+                    onClick = { onStart(valStr) },
+                    label = { Text(displayStr, fontWeight = FontWeight.Medium) },
+                    colors = ChipDefaults.chipColors(backgroundColor = CardBackground),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
+                )
+            }
         }
+        PositionIndicator(scalingLazyListState = listState)
     }
 }
 
@@ -364,20 +427,25 @@ fun TimerConfigScreen(categoryDisplay: String, colorHex: String, onStart: (Strin
 fun QuickLogScreen(categoryDisplay: String, colorHex: String, onSave: (Int) -> Unit) {
     val catColor = parseCategoryColor(colorHex)
     val options = listOf(15 to "15분", 30 to "30분", 45 to "45분", 60 to "1시간", 90 to "1.5시간", 120 to "2시간")
-    ScalingLazyColumn(
-        modifier = Modifier.fillMaxSize().background(NavyBackground),
-        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        item { Text("[$categoryDisplay] 시간 기록", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = catColor, modifier = Modifier.padding(bottom = 8.dp)) }
-        items(options) { (mins, displayStr) ->
-            Chip(
-                onClick = { onSave(mins) },
-                label = { Text(displayStr, fontWeight = FontWeight.Medium) },
-                colors = ChipDefaults.chipColors(backgroundColor = CardBackground),
-                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
-            )
+    val listState = rememberScalingLazyListState()
+    Box(modifier = Modifier.fillMaxSize().background(NavyBackground)) {
+        ScalingLazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            item { Text("[$categoryDisplay] 시간 기록", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = catColor, modifier = Modifier.padding(bottom = 8.dp)) }
+            items(options) { (mins, displayStr) ->
+                Chip(
+                    onClick = { onSave(mins) },
+                    label = { Text(displayStr, fontWeight = FontWeight.Medium) },
+                    colors = ChipDefaults.chipColors(backgroundColor = CardBackground),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
+                )
+            }
         }
+        PositionIndicator(scalingLazyListState = listState)
     }
 }
 

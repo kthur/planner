@@ -140,4 +140,56 @@ class BackupCodecTest {
         )
         assertThrows(Exception::class.java) { BackupCodec.decodeV3(BackupCodec.encodeV3(dup)) }
     }
+
+    @Test fun rejectsDuplicateReflectionPeriodAndInvalidRating() {
+        val dupPeriod = BackupDataV3(
+            reflections = listOf(
+                Reflection(id = 1, periodType = "WEEKLY", periodKey = "2026-W52", rating = 3),
+                Reflection(id = 2, periodType = "WEEKLY", periodKey = "2026-W52", rating = 4)
+            )
+        )
+        assertThrows(Exception::class.java) { BackupCodec.decodeV3(BackupCodec.encodeV3(dupPeriod)) }
+
+        for (badRating in listOf(0, 6)) {
+            val bad = BackupDataV3(
+                reflections = listOf(Reflection(id = 1, periodType = "DAILY", periodKey = "2026-12-26", rating = badRating))
+            )
+            assertThrows(Exception::class.java) { BackupCodec.decodeV3(BackupCodec.encodeV3(bad)) }
+        }
+    }
+
+    @Test fun rejectsInvalidCategoryAndPartialCoordinatesAndOverflow() {
+        val commaCat = BackupDataV3(
+            categories = listOf(CategoryEntity("a,b", "Bad", "FF000000"))
+        )
+        assertThrows(Exception::class.java) { BackupCodec.decodeV3(BackupCodec.encodeV3(commaCat)) }
+
+        val badTypeCat = BackupDataV3(
+            categories = listOf(CategoryEntity("bad", "Bad", "FF000000", entryType = "INVALID"))
+        )
+        assertThrows(Exception::class.java) { BackupCodec.decodeV3(BackupCodec.encodeV3(badTypeCat)) }
+
+        val partialCoords = BackupDataV3(
+            entries = listOf(Entry(id = 1, date = 100L, category = "exercise", latitude = 37.5, longitude = null))
+        )
+        assertThrows(Exception::class.java) { BackupCodec.decodeV3(BackupCodec.encodeV3(partialCoords)) }
+
+        val overflowMinutes = BackupCodec.encode(
+            listOf(Entry(id = 1, date = 100L, category = "exercise", minutes = 40_000_000)),
+            emptyList()
+        )
+        assertThrows(Exception::class.java) { BackupCodec.decodeV3(overflowMinutes) }
+    }
+
+    @Test fun roundTripsPhotoUrlAndRejectsUnsafeScheme() {
+        val withUrl = BackupDataV3(
+            entries = listOf(Entry(id = 1, date = 100L, category = "exercise", photoUrl = "https://example.com/p.jpg"))
+        )
+        assertEquals("https://example.com/p.jpg", BackupCodec.decodeV3(BackupCodec.encodeV3(withUrl)).entries.single().photoUrl)
+
+        val unsafe = BackupDataV3(
+            entries = listOf(Entry(id = 1, date = 100L, category = "exercise", photoUrl = "javascript:alert(1)"))
+        )
+        assertThrows(Exception::class.java) { BackupCodec.decodeV3(BackupCodec.encodeV3(unsafe)) }
+    }
 }

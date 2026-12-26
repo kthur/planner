@@ -7,6 +7,8 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
+import android.util.LruCache
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -130,16 +132,8 @@ fun MapScreen(
     var activeCluster by remember { mutableStateOf<MapCluster?>(null) }
     var cameraTrigger by remember { mutableIntStateOf(0) }
 
-    remember(context) {
-        val osmdroidBase = File(context.cacheDir, "osmdroid")
-        val osmdroidTiles = File(osmdroidBase, "tiles").apply { if (!exists()) mkdirs() }
-        Configuration.getInstance().apply {
-            userAgentValue = context.packageName
-            osmdroidBasePath = osmdroidBase
-            osmdroidTileCache = osmdroidTiles
-        }
-        true
-    }
+    val iconCache = remember { LruCache<String, BitmapDrawable>(64) }
+    val appContext = remember(context) { context.applicationContext }
 
     val anchorLabel = remember(periodFilter, mapAnchorMs) {
         val cal = Calendar.getInstance().apply { timeInMillis = mapAnchorMs }
@@ -203,6 +197,13 @@ fun MapScreen(
     }
 
     val mapView = remember {
+        val osmdroidBase = File(appContext.cacheDir, "osmdroid")
+        val osmdroidTiles = File(osmdroidBase, "tiles").apply { if (!exists()) mkdirs() }
+        Configuration.getInstance().apply {
+            userAgentValue = appContext.packageName
+            osmdroidBasePath = osmdroidBase
+            osmdroidTileCache = osmdroidTiles
+        }
         MapView(context).apply {
             setTileSource(TileSourceFactory.MAPNIK)
             setMultiTouchControls(true)
@@ -211,29 +212,49 @@ fun MapScreen(
         }
     }
 
+    LaunchedEffect(appContext) {
+        val osmdroidBase = File(appContext.cacheDir, "osmdroid")
+        val osmdroidTiles = File(osmdroidBase, "tiles").apply { if (!exists()) mkdirs() }
+        Configuration.getInstance().apply {
+            userAgentValue = appContext.packageName
+            osmdroidBasePath = osmdroidBase
+            osmdroidTileCache = osmdroidTiles
+        }
+    }
+
     DisposableEffect(lifecycleOwner, mapView) {
+        var detached = false
+        fun detachOnce() {
+            if (!detached) {
+                detached = true
+                mapView.onDetach()
+            }
+        }
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME -> mapView.onResume()
                 Lifecycle.Event.ON_PAUSE -> mapView.onPause()
+                Lifecycle.Event.ON_DESTROY -> detachOnce()
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            mapView.onDetach()
+            detachOnce()
         }
     }
 
     LaunchedEffect(clusters, selectedEntryId, locationState, categoryMap) {
         mapView.overlays.clear()
         if (locationState != null) {
+            val locIcon = iconCache.get("current_location")
+                ?: createCurrentLocationDrawable(context).also { iconCache.put("current_location", it) }
             mapView.overlays.add(Marker(mapView).apply {
                 position = GeoPoint(locationState.latitude, locationState.longitude)
                 title = "현재 위치"
                 setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                icon = createCurrentLocationDrawable(context)
+                icon = locIcon
             })
         }
 
@@ -245,12 +266,16 @@ fun MapScreen(
                 val catInfo = categoryMap[entry.category]
                 val pinColor = if (catInfo != null) categoryColorFromHex(catInfo.colorHex) else Accent
                 val isSelected = entry.id == selectedEntryId
+                val colorArgb = pinColor.toArgb()
+                val pinKey = "pin_${colorArgb}_$isSelected"
+                val pinIcon = iconCache.get(pinKey)
+                    ?: createPinDrawable(context, colorArgb, isSelected).also { iconCache.put(pinKey, it) }
                 val marker = Marker(mapView).apply {
                     position = GeoPoint(lat, lng)
                     title = catInfo?.displayName ?: entry.category
                     snippet = entry.locationName ?: TimeUtils.formatDurationSeconds(entry.effectiveDurationSeconds)
                     setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
-                    icon = createPinDrawable(context, pinColor.toArgb(), isSelected)
+                    icon = pinIcon
                     setOnMarkerClickListener { m, _ ->
                         selectedEntryId = entry.id
                         m.showInfoWindow()
@@ -263,11 +288,15 @@ fun MapScreen(
             } else {
                 val totalSec = cluster.entries.sumOf { it.effectiveDurationSeconds }
                 val badge = if (totalSec > 0) "${cluster.entries.size}건\n${TimeUtils.formatDurationSeconds(totalSec)}" else "${cluster.entries.size}건"
+                val colorArgb = Accent.toArgb()
+                val clusterKey = "cluster_${colorArgb}_$badge"
+                val clusterIcon = iconCache.get(clusterKey)
+                    ?: createClusterDrawable(context, badge, colorArgb).also { iconCache.put(clusterKey, it) }
                 val marker = Marker(mapView).apply {
                     position = GeoPoint(cluster.centerLat, cluster.centerLng)
                     title = "${cluster.entries.size}건의 기록"
                     setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                    icon = createClusterDrawable(context, badge, Accent.toArgb())
+                    icon = clusterIcon
                     setOnMarkerClickListener { _, _ ->
                         activeCluster = cluster
                         mapView.controller.animateTo(GeoPoint(cluster.centerLat, cluster.centerLng))
@@ -300,23 +329,36 @@ fun MapScreen(
     activeCluster?.let { cluster ->
         val locLabel = cluster.entries.firstNotNullOfOrNull { it.locationName?.takeIf { n -> n.isNotBlank() } }
             ?: String.format(Locale.US, "%.4f, %.4f", cluster.centerLat, cluster.centerLng)
-        val totalSec = cluster.entries.sumOf { it.effectiveDurationSeconds }
         val byCategory = cluster.entries.groupBy { it.category }
+        var clusterCategoryFilter by remember(cluster.key) { mutableStateOf<String?>(null) }
+        val visibleClusterEntries = remember(cluster, clusterCategoryFilter) {
+            if (clusterCategoryFilter == null) cluster.entries
+            else cluster.entries.filter { it.category == clusterCategoryFilter }
+        }
+        val totalSec = visibleClusterEntries.sumOf { it.effectiveDurationSeconds }
 
         ModalBottomSheet(onDismissRequest = { activeCluster = null }) {
             Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
                 Text("📍 $locLabel", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Text("${cluster.entries.size}건 · ${TimeUtils.formatDurationSeconds(totalSec)}", style = MaterialTheme.typography.bodySmall, color = Accent)
+                Text("${visibleClusterEntries.size}건 · ${TimeUtils.formatDurationSeconds(totalSec)}", style = MaterialTheme.typography.bodySmall, color = Accent)
                 Spacer(Modifier.height(8.dp))
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    if (byCategory.size > 1) {
+                        FilterChip(
+                            selected = clusterCategoryFilter == null,
+                            onClick = { clusterCategoryFilter = null },
+                            label = { Text("전체 (${cluster.entries.size}건)") }
+                        )
+                    }
                     byCategory.forEach { (catKey, list) ->
                         val cat = categoryMap[catKey]
+                        val isChipSelected = clusterCategoryFilter == catKey
                         FilterChip(
-                            selected = false,
-                            onClick = {},
+                            selected = isChipSelected,
+                            onClick = { clusterCategoryFilter = if (isChipSelected) null else catKey },
                             label = { Text("${cat?.displayName ?: catKey} (${list.size}건)") }
                         )
                     }
@@ -338,7 +380,7 @@ fun MapScreen(
                     Spacer(Modifier.height(10.dp))
                 }
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.height(220.dp)) {
-                    items(cluster.entries, key = { it.id }) { entry ->
+                    items(visibleClusterEntries, key = { it.id }) { entry ->
                         GpsEntryListItem(
                             entry = entry,
                             categoryInfo = categoryMap[entry.category],
@@ -359,6 +401,14 @@ fun MapScreen(
     }
 
     val listState = rememberLazyListState()
+
+    LaunchedEffect(selectedEntryId, filteredEntries) {
+        val targetId = selectedEntryId ?: return@LaunchedEffect
+        val idx = filteredEntries.indexOfFirst { it.id == targetId }
+        if (idx >= 0) {
+            listState.animateScrollToItem(idx)
+        }
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         // Independent filter bar
@@ -571,6 +621,8 @@ private fun openExternalGeo(context: Context, entry: Entry, fallbackLabel: Strin
     val label = Uri.encode(entry.locationName?.takeIf { it.isNotBlank() } ?: fallbackLabel ?: entry.category)
     runCatching {
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:$lat,$lng?q=$lat,$lng($label)")))
+    }.onFailure {
+        Toast.makeText(context, "외부 지도 앱을 열 수 없습니다.", Toast.LENGTH_SHORT).show()
     }
 }
 
@@ -630,7 +682,22 @@ private fun createPinDrawable(context: Context, colorArgb: Int, isSelected: Bool
 private fun createClusterDrawable(context: Context, text: String, colorArgb: Int): BitmapDrawable {
     val d = context.resources.displayMetrics.density
     val lines = text.split("\n")
-    val w = (74 * d).toInt()
+    val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.WHITE
+        textAlign = Paint.Align.CENTER
+        textSize = 11f * d
+        isFakeBoldText = true
+    }
+    val subTp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.WHITE
+        textAlign = Paint.Align.CENTER
+        textSize = 9.5f * d
+        isFakeBoldText = false
+    }
+    val line1Width = tp.measureText(lines.getOrElse(0) { "" })
+    val line2Width = if (lines.size > 1) subTp.measureText(lines[1]) else 0f
+    val contentWidth = maxOf(line1Width, line2Width)
+    val w = maxOf((74 * d), contentWidth + 24f * d).toInt()
     val h = (44 * d).toInt()
     val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
     val c = Canvas(bmp)
@@ -641,19 +708,11 @@ private fun createClusterDrawable(context: Context, text: String, colorArgb: Int
         style = Paint.Style.STROKE
         strokeWidth = 2f * d
     })
-    val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = android.graphics.Color.WHITE
-        textAlign = Paint.Align.CENTER
-        textSize = 11f * d
-        isFakeBoldText = true
-    }
     if (lines.size == 1) {
         c.drawText(lines[0], w / 2f, h / 2f + 4f * d, tp)
     } else {
         c.drawText(lines[0], w / 2f, h / 2f - 2f * d, tp)
-        tp.textSize = 9.5f * d
-        tp.isFakeBoldText = false
-        c.drawText(lines[1], w / 2f, h / 2f + 11f * d, tp)
+        c.drawText(lines[1], w / 2f, h / 2f + 11f * d, subTp)
     }
     return BitmapDrawable(context.resources, bmp)
 }

@@ -21,6 +21,9 @@ interface EntryDao {
     @Query("SELECT * FROM pending_deletes WHERE uid = :uid AND groupId = :groupId")
     suspend fun pending(uid: String, groupId: String): List<PendingDelete>
 
+    @Query("DELETE FROM pending_deletes WHERE syncId = :syncId")
+    suspend fun deletePendingDeletesBySyncId(syncId: String)
+
     @Query("SELECT * FROM entries")
     suspend fun allForBackup(): List<Entry>
 
@@ -49,6 +52,14 @@ interface EntryDao {
         ORDER BY CASE WHEN startTime > 0 THEN startTime ELSE date END ASC, id ASC
     """)
     fun getEntriesWithSpillover(dayStart: Long, dayEnd: Long): Flow<List<Entry>>
+
+    @Query("""
+        SELECT * FROM entries
+        WHERE (date >= :dayStart AND date <= :dayEnd)
+           OR (startTime > 0 AND endTime > startTime AND startTime < :dayEnd AND endTime > :dayStart)
+        ORDER BY CASE WHEN startTime > 0 THEN startTime ELSE date END ASC, id ASC
+    """)
+    suspend fun getEntriesWithSpilloverOnce(dayStart: Long, dayEnd: Long): List<Entry>
 
     @Query("SELECT * FROM entries WHERE date >= :start AND date <= :end")
     fun getEntriesBetween(start: Long, end: Long): Flow<List<Entry>>

@@ -191,10 +191,10 @@ class UserPreferencesRepository(private val context: Context) {
     }
 
     suspend fun setThemeMode(mode: String) {
-        context.userPrefsDataStore.edit { it[Keys.THEME_MODE] = mode }
-        // Mirror legacy pref briefly for fast synchronous theme boot
+        val safeMode = if (mode in setOf("SYSTEM", "LIGHT", "DARK")) mode else "DARK"
+        context.userPrefsDataStore.edit { it[Keys.THEME_MODE] = safeMode }
         context.getSharedPreferences("planner_settings", Context.MODE_PRIVATE)
-            .edit().putString("theme_mode", mode).apply()
+            .edit().putString("theme_mode", safeMode).apply()
     }
 
     suspend fun setOnboardingCompleted(completed: Boolean) {
@@ -233,6 +233,10 @@ class UserPreferencesRepository(private val context: Context) {
             if (calendarId != null && calendarId > 0L) it[Keys.DEFAULT_CALENDAR_ID] = calendarId
             else it.remove(Keys.DEFAULT_CALENDAR_ID)
         }
+        context.getSharedPreferences("calendar_prefs", Context.MODE_PRIVATE).edit().apply {
+            if (calendarId != null && calendarId > 0L) putLong("calendar_id", calendarId)
+            else remove("calendar_id")
+        }.apply()
     }
 
     suspend fun setLastSyncedAt(epochMs: Long) {

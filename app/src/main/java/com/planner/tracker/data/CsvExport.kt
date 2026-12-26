@@ -5,11 +5,17 @@ import java.util.Date
 import java.util.Locale
 
 internal object CsvExport {
-    private fun quote(value: String) = "\"" + value.replace("\"", "\"\"") + "\""
+    private fun sanitizeFormula(value: String): String {
+        return if (value.isNotEmpty() && value[0] in charArrayOf('=', '+', '-', '@', '\t', '\r')) {
+            "'$value"
+        } else value
+    }
+
+    private fun quote(value: String) = "\"" + sanitizeFormula(value).replace("\"", "\"\"") + "\""
 
     fun write(entries: List<Entry>, output: Appendable) {
         val format = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT)
-        output.appendLine("date,category,minutes,durationSeconds,count,entryType,note,startTime,endTime,latitude,longitude,locationName")
+        output.appendLine("date,category,minutes,durationSeconds,count,entryType,note,startTime,endTime,latitude,longitude,locationName,syncId,goalId,planItemId,updatedAt")
         for (e in entries) {
             val seconds = e.effectiveDurationSeconds
             output.appendLine(
@@ -25,7 +31,11 @@ internal object CsvExport {
                     e.endTime,
                     e.latitude ?: "",
                     e.longitude ?: "",
-                    quote(e.locationName.orEmpty())
+                    quote(e.locationName.orEmpty()),
+                    quote(e.syncId),
+                    e.goalId ?: "",
+                    e.planItemId ?: "",
+                    e.updatedAt
                 ).joinToString(",")
             )
         }

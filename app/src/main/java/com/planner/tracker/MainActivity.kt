@@ -5,8 +5,12 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Flag
@@ -24,12 +28,13 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -100,43 +105,50 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         viewModel = ViewModelProvider(this)[PlannerViewModel::class.java]
         exportViewModel = ViewModelProvider(this)[ExportViewModel::class.java]
-        pendingDeepLinkState.value = intent
+        if (savedInstanceState == null) {
+            pendingDeepLinkState.value = intent
+        }
 
         setContent {
-            val prefs by viewModel.userPreferences.collectAsState()
-            val categories by viewModel.categories.collectAsState()
-            val activeCategories by viewModel.activeCategories.collectAsState()
-            val todayDayStart by viewModel.todayDayStart.collectAsState()
-            val selectedDate by viewModel.selectedDate.collectAsState()
-            val currentYear by viewModel.currentYear.collectAsState()
-            val currentMonth by viewModel.currentMonth.collectAsState()
-            val todayEntries by viewModel.todayEntries.collectAsState()
-            val entriesForSelectedDate by viewModel.entriesForSelectedDate.collectAsState()
-            val todayPlanItems by viewModel.todayPlanItems.collectAsState()
-            val selectedDayPlanItems by viewModel.selectedDayPlanItems.collectAsState()
-            val carryOverPlanItems by viewModel.carryOverPlanItems.collectAsState()
-            val suggestedGoals by viewModel.suggestedGoalsForToday.collectAsState()
-            val goals by viewModel.goals.collectAsState()
-            val allActiveGoals by viewModel.allActiveGoals.collectAsState()
-            val goalProgressMap by viewModel.goalProgressMap.collectAsState()
-            val templates by viewModel.templates.collectAsState()
-            val currentStreak by viewModel.currentStreak.collectAsState()
-            val timerState by viewModel.timerState.collectAsState()
-            val elapsedSeconds by viewModel.elapsedSeconds.collectAsState()
-            val locationState by viewModel.locationState.collectAsState()
-            val isFetchingLocation by viewModel.isFetchingLocation.collectAsState()
-            val gpsEntries by viewModel.gpsEntries.collectAsState()
-            val dailyStats by viewModel.dailyStats.collectAsState()
-            val weeklyStats by viewModel.weeklyStats.collectAsState()
-            val monthlyStats by viewModel.monthlyStats.collectAsState()
-            val weeklyDailyStats by viewModel.weeklyDailyStats.collectAsState()
-            val monthlyDailyStats by viewModel.monthlyDailyStats.collectAsState()
-            val hourlyStats by viewModel.hourlyStats.collectAsState()
-            val currentWeeklyReflection by viewModel.currentWeeklyReflection.collectAsState()
-            val currentMonthlyReflection by viewModel.currentMonthlyReflection.collectAsState()
-            val userProfile by viewModel.userProfileState.collectAsState()
+            val prefs by viewModel.userPreferences.collectAsStateWithLifecycle()
+            val prefsLoaded by viewModel.preferencesLoaded.collectAsStateWithLifecycle()
+            val timerLoaded by viewModel.timerLoaded.collectAsStateWithLifecycle()
+            val categories by viewModel.categories.collectAsStateWithLifecycle()
+            val activeCategories by viewModel.activeCategories.collectAsStateWithLifecycle()
+            val todayDayStart by viewModel.todayDayStart.collectAsStateWithLifecycle()
+            val selectedDate by viewModel.selectedDate.collectAsStateWithLifecycle()
+            val currentYear by viewModel.currentYear.collectAsStateWithLifecycle()
+            val currentMonth by viewModel.currentMonth.collectAsStateWithLifecycle()
+            val todayEntries by viewModel.todayEntries.collectAsStateWithLifecycle()
+            val entriesForSelectedDate by viewModel.entriesForSelectedDate.collectAsStateWithLifecycle()
+            val todayPlanItems by viewModel.todayPlanItems.collectAsStateWithLifecycle()
+            val selectedDayPlanItems by viewModel.selectedDayPlanItems.collectAsStateWithLifecycle()
+            val carryOverPlanItems by viewModel.carryOverPlanItems.collectAsStateWithLifecycle()
+            val suggestedGoals by viewModel.suggestedGoalsForToday.collectAsStateWithLifecycle()
+            val goals by viewModel.goals.collectAsStateWithLifecycle()
+            val allActiveGoals by viewModel.allActiveGoals.collectAsStateWithLifecycle()
+            val goalProgressMap by viewModel.goalProgressMap.collectAsStateWithLifecycle()
+            val todayGoalPercent by viewModel.todayGoalPercent.collectAsStateWithLifecycle()
+            val templates by viewModel.templates.collectAsStateWithLifecycle()
+            val currentStreak by viewModel.currentStreak.collectAsStateWithLifecycle()
+            val timerState by viewModel.timerState.collectAsStateWithLifecycle()
+            val elapsedSeconds by viewModel.elapsedSeconds.collectAsStateWithLifecycle()
+            val locationState by viewModel.locationState.collectAsStateWithLifecycle()
+            val isFetchingLocation by viewModel.isFetchingLocation.collectAsStateWithLifecycle()
+            val gpsEntries by viewModel.gpsEntries.collectAsStateWithLifecycle()
+            val dailyStats by viewModel.dailyStats.collectAsStateWithLifecycle()
+            val weeklyStats by viewModel.weeklyStats.collectAsStateWithLifecycle()
+            val monthlyStats by viewModel.monthlyStats.collectAsStateWithLifecycle()
+            val weeklyDailyStats by viewModel.weeklyDailyStats.collectAsStateWithLifecycle()
+            val monthlyDailyStats by viewModel.monthlyDailyStats.collectAsStateWithLifecycle()
+            val monthlyDailyCategoryMap by viewModel.monthlyDailyCategoryMap.collectAsStateWithLifecycle()
+            val hourlyStats by viewModel.hourlyStats.collectAsStateWithLifecycle()
+            val currentWeeklyReflection by viewModel.currentWeeklyReflection.collectAsStateWithLifecycle()
+            val currentMonthlyReflection by viewModel.currentMonthlyReflection.collectAsStateWithLifecycle()
+            val userProfile by viewModel.userProfileState.collectAsStateWithLifecycle()
 
             val navController = rememberNavController()
             val snackbarHostState = remember { SnackbarHostState() }
@@ -149,6 +161,7 @@ class MainActivity : ComponentActivity() {
             var focusedGoalId by remember { mutableStateOf<Long?>(null) }
             var insightsInitialTab by remember { mutableStateOf(0) }
             var focusedMapEntryId by remember { mutableStateOf<Long?>(null) }
+            var hasTempPresetLocation by remember { mutableStateOf(false) }
 
             val handleDeleteWithUndo: (Entry) -> Unit = { entry ->
                 viewModel.deleteEntry(entry, deletePhotoFile = false)
@@ -171,59 +184,14 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // Deep link / app shortcut dispatcher
-            val incomingIntent by pendingDeepLinkState
-            LaunchedEffect(incomingIntent, prefs.onboardingCompleted) {
-                val uri = incomingIntent?.data ?: return@LaunchedEffect
-                if (uri.scheme != "planner") return@LaunchedEffect
-                pendingDeepLinkState.value = null
-                when (uri.host) {
-                    "record" -> {
-                        quickRecordMode = if (uri.getQueryParameter("mode") == "manual") RecordMode.DURATION else RecordMode.TIMER
-                        quickRecordGoalId = uri.getQueryParameter("goalId")?.toLongOrNull()
-                        quickRecordCategory = uri.getQueryParameter("category")
-                        navController.navigate("today") { popUpTo(navController.graph.findStartDestination().id) { saveState = true }; launchSingleTop = true }
-                        showQuickRecord = true
-                    }
-                    "timer" -> {
-                        navController.navigate("today") { popUpTo(navController.graph.findStartDestination().id) { saveState = true }; launchSingleTop = true }
-                        if (!timerState.isActive) {
-                            quickRecordMode = RecordMode.TIMER
-                            quickRecordGoalId = uri.getQueryParameter("goalId")?.toLongOrNull()
-                            quickRecordCategory = uri.getQueryParameter("category")
-                            showQuickRecord = true
-                        }
-                    }
-                    "goals" -> {
-                        navController.navigate("goals") { popUpTo(navController.graph.findStartDestination().id) { saveState = true }; launchSingleTop = true }
-                    }
-                    "goal" -> {
-                        focusedGoalId = uri.lastPathSegment?.toLongOrNull()
-                        navController.navigate("goals") { popUpTo(navController.graph.findStartDestination().id) { saveState = true }; launchSingleTop = true }
-                    }
-                    "stats" -> {
-                        insightsInitialTab = when (uri.getQueryParameter("period")) {
-                            "weekly" -> 1
-                            "monthly" -> 2
-                            "map" -> 3
-                            else -> 0
-                        }
-                        navController.navigate("insights") { popUpTo(navController.graph.findStartDestination().id) { saveState = true }; launchSingleTop = true }
-                    }
-                    "insights" -> {
-                        if (uri.lastPathSegment == "map") {
-                            insightsInitialTab = 3
-                            focusedMapEntryId = uri.getQueryParameter("focusEntryId")?.toLongOrNull()
-                        }
-                        navController.navigate("insights") { popUpTo(navController.graph.findStartDestination().id) { saveState = true }; launchSingleTop = true }
-                    }
-                    "today" -> {
-                        navController.navigate("today") { popUpTo(navController.graph.findStartDestination().id) { saveState = true }; launchSingleTop = true }
-                    }
-                }
-            }
-
             PlannerTheme(themeMode = prefs.themeMode) {
+                if (!prefsLoaded) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = Accent)
+                    }
+                    return@PlannerTheme
+                }
+
                 val navBackStackEntry by navController.currentBackStackEntryAsState()
                 val currentRoute = navBackStackEntry?.destination?.route
                 val showChrome = currentRoute != "onboarding" && currentRoute != "settings"
@@ -266,6 +234,7 @@ class MainActivity : ComponentActivity() {
                         onUseTemplate = { tmpl ->
                             viewModel.useTemplate(tmpl)
                             if (tmpl.latitude != null && tmpl.longitude != null) {
+                                hasTempPresetLocation = true
                                 viewModel.setPresetLocation(tmpl.latitude, tmpl.longitude, tmpl.locationName)
                             }
                         },
@@ -274,6 +243,10 @@ class MainActivity : ComponentActivity() {
                             showQuickRecord = false
                             quickRecordGoalId = null
                             quickRecordCategory = null
+                            if (hasTempPresetLocation) {
+                                hasTempPresetLocation = false
+                                viewModel.clearLocation()
+                            }
                         }
                     )
                 }
@@ -284,6 +257,10 @@ class MainActivity : ComponentActivity() {
                         if (showFab) {
                             FloatingActionButton(
                                 onClick = {
+                                    if (hasTempPresetLocation) {
+                                        hasTempPresetLocation = false
+                                        viewModel.clearLocation()
+                                    }
                                     quickRecordMode = RecordMode.TIMER
                                     quickRecordGoalId = null
                                     quickRecordCategory = null
@@ -303,6 +280,9 @@ class MainActivity : ComponentActivity() {
                                     NavigationBarItem(
                                         selected = currentRoute?.startsWith(tab.route) == true,
                                         onClick = {
+                                            if (tab.route == "insights") {
+                                                insightsInitialTab = 0
+                                            }
                                             navController.navigate(tab.route) {
                                                 popUpTo(navController.graph.findStartDestination().id) { saveState = true }
                                                 launchSingleTop = true
@@ -364,6 +344,7 @@ class MainActivity : ComponentActivity() {
                                 suggestedGoals = suggestedGoals,
                                 goals = allActiveGoals,
                                 goalProgressMap = goalProgressMap,
+                                todayGoalPercentOverride = todayGoalPercent,
                                 templates = templates,
                                 currentStreak = currentStreak,
                                 timerState = timerState,
@@ -442,6 +423,10 @@ class MainActivity : ComponentActivity() {
                                     )
                                 },
                                 onEditEntry = viewModel::updateEntry,
+                                onAdjustEntryCount = { entry, delta ->
+                                    val next = (entry.count + delta).coerceAtLeast(1)
+                                    viewModel.updateEntry(entry.copy(count = next))
+                                },
                                 onDeleteEntryWithUndo = handleDeleteWithUndo,
                                 onLocationClick = { entry ->
                                     insightsInitialTab = 3
@@ -498,7 +483,11 @@ class MainActivity : ComponentActivity() {
                                 onStartTimerForGoal = { goal ->
                                     val display = categories.firstOrNull { it.name == goal.category }?.displayName ?: goal.category
                                     viewModel.startTracking(setOf(goal.category), display, goal.displayTitle, "", goalId = goal.id)
-                                    navController.navigate("today")
+                                    navController.navigate("today") {
+                                        popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                                        launchSingleTop = true
+                                        restoreState = true
+                                    }
                                 },
                                 onQuickIncrementCount = { goal -> viewModel.quickIncrementGoalCount(goal, 1) },
                                 onShareGoalToGroup = { goal ->
@@ -536,6 +525,7 @@ class MainActivity : ComponentActivity() {
                                 monthlyStats = monthlyStats,
                                 weeklyDailyStats = weeklyDailyStats,
                                 monthlyDailyStats = monthlyDailyStats,
+                                monthlyDailyCategoryMap = monthlyDailyCategoryMap,
                                 hourlyStats = hourlyStats,
                                 currentWeeklyReflection = currentWeeklyReflection,
                                 currentMonthlyReflection = currentMonthlyReflection,
@@ -556,6 +546,10 @@ class MainActivity : ComponentActivity() {
                                     viewModel.setCurrentMonth(cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1)
                                 },
                                 onEditEntry = viewModel::updateEntry,
+                                onAdjustEntryCount = { entry, delta ->
+                                    val next = (entry.count + delta).coerceAtLeast(1)
+                                    viewModel.updateEntry(entry.copy(count = next))
+                                },
                                 onDeleteEntryWithUndo = handleDeleteWithUndo,
                                 onSaveReflection = viewModel::saveReflection,
                                 onAdjustGoalTarget = { goal, newTarget ->
@@ -567,6 +561,7 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onFetchLocation = viewModel::fetchCurrentLocation,
                                 onStartRecordAtLocation = { lat, lng, name ->
+                                    hasTempPresetLocation = true
                                     viewModel.setPresetLocation(lat, lng, name)
                                     quickRecordMode = RecordMode.TIMER
                                     showQuickRecord = true
@@ -592,6 +587,7 @@ class MainActivity : ComponentActivity() {
                                 onChangeReminder = viewModel::setReminder,
                                 onToggleStreakProtection = viewModel::setStreakProtectionEnabled,
                                 onAddCategory = viewModel::addCategory,
+                                onCreateCategory = viewModel::createCategory,
                                 onUpdateCategory = viewModel::updateCategory,
                                 onArchiveCategory = viewModel::archiveCategory,
                                 onUnarchiveCategory = viewModel::unarchiveCategory,
@@ -602,6 +598,66 @@ class MainActivity : ComponentActivity() {
                                 onImportJson = { importJsonLauncher.launch(arrayOf("application/json", "*/*")) },
                                 onExportCsv = { exportCsvLauncher.launch("planner_entries.csv") }
                             )
+                        }
+                    }
+
+                    // Deep link / app shortcut dispatcher (runs after NavHost mounts so graph is initialized)
+                    val incomingIntent by pendingDeepLinkState
+                    LaunchedEffect(incomingIntent, timerLoaded, prefs.onboardingCompleted) {
+                        val uri = incomingIntent?.data ?: return@LaunchedEffect
+                        if (uri.scheme != "planner") {
+                            pendingDeepLinkState.value = null
+                            return@LaunchedEffect
+                        }
+                        if (uri.host == "timer" && !timerLoaded) return@LaunchedEffect
+                        if (!prefs.onboardingCompleted) return@LaunchedEffect
+                        pendingDeepLinkState.value = null
+                        val startId = navController.graph.findStartDestination().id
+                        when (uri.host) {
+                            "record" -> {
+                                quickRecordMode = if (uri.getQueryParameter("mode") == "manual") RecordMode.DURATION else RecordMode.TIMER
+                                quickRecordGoalId = uri.getQueryParameter("goalId")?.toLongOrNull()
+                                quickRecordCategory = uri.getQueryParameter("category")
+                                navController.navigate("today") { popUpTo(startId) { saveState = true }; launchSingleTop = true; restoreState = true }
+                                showQuickRecord = true
+                            }
+                            "timer" -> {
+                                navController.navigate("today") { popUpTo(startId) { saveState = true }; launchSingleTop = true; restoreState = true }
+                                if (!timerState.isActive) {
+                                    quickRecordMode = RecordMode.TIMER
+                                    quickRecordGoalId = uri.getQueryParameter("goalId")?.toLongOrNull()
+                                    quickRecordCategory = uri.getQueryParameter("category")
+                                    showQuickRecord = true
+                                }
+                            }
+                            "goals" -> {
+                                navController.navigate("goals") { popUpTo(startId) { saveState = true }; launchSingleTop = true; restoreState = true }
+                            }
+                            "goal" -> {
+                                focusedGoalId = uri.lastPathSegment?.toLongOrNull()
+                                navController.navigate("goals") { popUpTo(startId) { saveState = true }; launchSingleTop = true; restoreState = true }
+                            }
+                            "stats" -> {
+                                insightsInitialTab = when (uri.getQueryParameter("period")) {
+                                    "weekly" -> 1
+                                    "monthly" -> 2
+                                    "map" -> 3
+                                    else -> 0
+                                }
+                                navController.navigate("insights") { popUpTo(startId) { saveState = true }; launchSingleTop = true; restoreState = true }
+                            }
+                            "insights" -> {
+                                if (uri.lastPathSegment == "map") {
+                                    insightsInitialTab = 3
+                                    focusedMapEntryId = uri.getQueryParameter("focusEntryId")?.toLongOrNull()
+                                } else {
+                                    insightsInitialTab = 0
+                                }
+                                navController.navigate("insights") { popUpTo(startId) { saveState = true }; launchSingleTop = true; restoreState = true }
+                            }
+                            "today" -> {
+                                navController.navigate("today") { popUpTo(startId) { saveState = true }; launchSingleTop = true; restoreState = true }
+                            }
                         }
                     }
                 }

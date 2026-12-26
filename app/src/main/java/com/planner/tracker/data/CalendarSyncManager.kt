@@ -4,9 +4,12 @@ import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.provider.CalendarContract
+import android.util.Log
 import java.util.TimeZone
 
 object CalendarSyncManager {
+    private const val TAG = "CalendarSyncManager"
+
     fun getGoogleAccounts(context: Context): List<String> {
         val projection = arrayOf(
             CalendarContract.Calendars.ACCOUNT_NAME,
@@ -19,17 +22,17 @@ object CalendarSyncManager {
                 val nameIdx = cursor.getColumnIndexOrThrow(CalendarContract.Calendars.ACCOUNT_NAME)
                 val typeIdx = cursor.getColumnIndexOrThrow(CalendarContract.Calendars.ACCOUNT_TYPE)
                 while (cursor.moveToNext()) {
-                    val name = cursor.getString(nameIdx)
-                    val type = cursor.getString(typeIdx)
+                    val name = cursor.getString(nameIdx) ?: continue
+                    val type = cursor.getString(typeIdx) ?: continue
                     if (type == "com.google" && !accounts.contains(name)) {
                         accounts.add(name)
                     }
                 }
             }
         } catch (e: SecurityException) {
-            // Permission not granted
+            Log.w(TAG, "Missing calendar permission while querying accounts", e)
         } catch (e: Exception) {
-            // Other exceptions
+            Log.e(TAG, "Failed querying Google accounts", e)
         }
         return accounts
     }
@@ -48,13 +51,14 @@ object CalendarSyncManager {
                 val idIdx = cursor.getColumnIndexOrThrow(CalendarContract.Calendars._ID)
                 val nameIdx = cursor.getColumnIndexOrThrow(CalendarContract.Calendars.CALENDAR_DISPLAY_NAME)
                 while (cursor.moveToNext()) {
-                    list.add(Pair(cursor.getLong(idIdx), cursor.getString(nameIdx)))
+                    val displayName = cursor.getString(nameIdx).orEmpty().ifBlank { "Calendar" }
+                    list.add(Pair(cursor.getLong(idIdx), displayName))
                 }
             }
         } catch (e: SecurityException) {
-            // Permission not granted
+            Log.w(TAG, "Missing calendar permission while querying calendars", e)
         } catch (e: Exception) {
-            // Other exceptions
+            Log.e(TAG, "Failed querying calendars for $accountName", e)
         }
         return list
     }
@@ -84,8 +88,10 @@ object CalendarSyncManager {
             val newUri = context.contentResolver.insert(uri, values)
             newUri?.lastPathSegment?.toLongOrNull()
         } catch (e: SecurityException) {
+            Log.w(TAG, "Missing permission creating custom calendar", e)
             null
         } catch (e: Exception) {
+            Log.e(TAG, "Failed creating custom calendar", e)
             null
         }
     }
@@ -98,7 +104,7 @@ object CalendarSyncManager {
                 if (cursor.moveToFirst()) return true
             }
         } catch (e: Exception) {
-            // Ignore
+            Log.w(TAG, "Failed validating calendarId=$calendarId", e)
         }
         return false
     }
@@ -128,7 +134,7 @@ object CalendarSyncManager {
                 while (cursor.moveToNext()) {
                     val id = cursor.getLong(0)
                     val isPrimary = cursor.getInt(1) != 0
-                    val accountType = cursor.getString(3)
+                    val accountType = cursor.getString(3) ?: continue
 
                     if (isPrimary && accountType == "com.google") {
                         return id
@@ -140,19 +146,29 @@ object CalendarSyncManager {
                 if (fallbackId != -1L) return fallbackId
             }
         } catch (e: SecurityException) {
-            // Permission not granted
+            Log.w(TAG, "Missing permission querying primary calendar", e)
         } catch (e: Exception) {
-            // Other exceptions
+            Log.e(TAG, "Failed querying primary calendar", e)
         }
-        return 1L // Fallback default
+        return -1L
+    }
+
+    private fun resolveEventBounds(entry: Entry): Pair<Long, Long> {
+        val start = if (entry.startTime > 0L) entry.startTime else entry.date
+        val durMs = entry.effectiveDurationSeconds.coerceAtLeast(0).toLong() * 1000L
+        val end = when {
+            entry.endTime > start -> entry.endTime
+            durMs > 0L -> start + durMs.coerceAtLeast(60_000L)
+            else -> start + 60_000L
+        }
+        return start to end
     }
 
     fun addEvent(context: Context, entry: Entry, categoryDisplay: String): Long? {
-        val start = if (entry.startTime > 0) entry.startTime else entry.date
-        val end = if (entry.endTime > 0) entry.endTime else (start + entry.minutes * 60 * 1000L)
-        val finalEnd = if (end <= start) start + 600000L else end
-
         val calendarId = getTargetCalendarId(context)
+        if (calendarId <= 0L) return null
+        val (start, finalEnd) = resolveEventBounds(entry)
+
         val values = ContentValues().apply {
             put(CalendarContract.Events.DTSTART, start)
             put(CalendarContract.Events.DTEND, finalEnd)
@@ -166,16 +182,16 @@ object CalendarSyncManager {
             val uri = context.contentResolver.insert(CalendarContract.Events.CONTENT_URI, values)
             uri?.lastPathSegment?.toLongOrNull()
         } catch (e: SecurityException) {
+            Log.w(TAG, "Missing permission adding calendar event", e)
             null
         } catch (e: Exception) {
+            Log.e(TAG, "Failed adding calendar event", e)
             null
         }
     }
 
     fun updateEvent(context: Context, eventId: Long, entry: Entry, categoryDisplay: String): Boolean {
-        val start = if (entry.startTime > 0) entry.startTime else entry.date
-        val end = if (entry.endTime > 0) entry.endTime else (start + entry.minutes * 60 * 1000L)
-        val finalEnd = if (end <= start) start + 600000L else end
+        val (start, finalEnd) = resolveEventBounds(entry)
 
         val values = ContentValues().apply {
             put(CalendarContract.Events.DTSTART, start)
@@ -189,8 +205,10 @@ object CalendarSyncManager {
             val rows = context.contentResolver.update(updateUri, values, null, null)
             rows > 0
         } catch (e: SecurityException) {
+            Log.w(TAG, "Missing permission updating calendar event", e)
             false
         } catch (e: Exception) {
+            Log.e(TAG, "Failed updating calendar event $eventId", e)
             false
         }
     }
@@ -201,8 +219,10 @@ object CalendarSyncManager {
             val rows = context.contentResolver.delete(deleteUri, null, null)
             rows > 0
         } catch (e: SecurityException) {
+            Log.w(TAG, "Missing permission deleting calendar event", e)
             false
         } catch (e: Exception) {
+            Log.e(TAG, "Failed deleting calendar event $eventId", e)
             false
         }
     }

@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.util.Log
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -23,12 +24,27 @@ class ExportViewModel(application: Application) : AndroidViewModel(application) 
     private val app = application as PlannerApp
     private val db = app.database
 
-    fun shareStatsCard(context: Context, dateText: String, totalMinutes: Int, streak: Int, topCategory: String?) {
+    companion object {
+        private const val TAG = "ExportViewModel"
+        private const val SHARE_CACHE_TTL_MS = 24 * 60 * 60 * 1000L
+        private const val MAX_IMPORT_BYTES = 25L * 1024L * 1024L
+    }
+
+    fun shareStatsCard(
+        @Suppress("UNUSED_PARAMETER") context: Context,
+        dateText: String,
+        totalMinutes: Int,
+        streak: Int,
+        topCategory: String?,
+        onError: ((String) -> Unit)? = null
+    ) {
+        val appContext = getApplication<Application>().applicationContext
         viewModelScope.launch(Dispatchers.IO) {
+            var bitmap: android.graphics.Bitmap? = null
             try {
                 val width = 800
                 val height = 1000
-                val bitmap = android.graphics.Bitmap.createBitmap(width, height, android.graphics.Bitmap.Config.ARGB_8888)
+                bitmap = android.graphics.Bitmap.createBitmap(width, height, android.graphics.Bitmap.Config.ARGB_8888)
                 val canvas = android.graphics.Canvas(bitmap)
 
                 val bgPaint = android.graphics.Paint().apply {
@@ -95,32 +111,43 @@ class ExportViewModel(application: Application) : AndroidViewModel(application) 
                 }
 
                 textPaint.textSize = 28f
-                textPaint.color = android.graphics.Color.parseColor("#585B70")
+                textPaint.color = android.graphics.Color.parseColor("#9399B2")
                 textPaint.isFakeBoldText = false
                 canvas.drawText("Planner 앱에서 기록됨", width / 2f, 850f, textPaint)
 
-                val shareDir = File(context.cacheDir, "share").apply { if (!exists()) mkdirs() }
+                val shareDir = File(appContext.cacheDir, "share").apply { if (!exists()) mkdirs() }
+                // Cleanup stale shared images older than 24h
+                val cutoff = System.currentTimeMillis() - SHARE_CACHE_TTL_MS
+                shareDir.listFiles()?.filter { it.lastModified() < cutoff }?.forEach { it.delete() }
                 val imageFile = File(shareDir, "planner_share_${System.currentTimeMillis()}.png")
                 FileOutputStream(imageFile).use { out ->
                     bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
                 }
 
-                val authority = "${context.packageName}.fileprovider"
-                val contentUri = FileProvider.getUriForFile(context, authority, imageFile)
+                val authority = "${appContext.packageName}.fileprovider"
+                val contentUri = FileProvider.getUriForFile(appContext, authority, imageFile)
 
                 val shareIntent = Intent(Intent.ACTION_SEND).apply {
                     type = "image/png"
                     putExtra(Intent.EXTRA_STREAM, contentUri)
-                    putExtra(Intent.EXTRA_TEXT, "오늘 $timeStr 동안 집중했어요! 🎯 #Planner #시간기록")
+                    putExtra(Intent.EXTRA_TEXT, "$dateText · $timeStr 동안 집중했어요! 🎯 #Planner #시간기록")
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 val chooser = Intent.createChooser(shareIntent, "통계 카드 공유하기").apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
-                context.startActivity(chooser)
+                withContext(Dispatchers.Main) {
+                    appContext.startActivity(chooser)
+                }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                e.printStackTrace()
+                Log.e(TAG, "Failed sharing stats card", e)
+                withContext(Dispatchers.Main) {
+                    onError?.invoke("공유 카드 생성 실패: ${e.message}")
+                }
+            } finally {
+                bitmap?.recycle()
             }
         }
     }
@@ -176,10 +203,24 @@ class ExportViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             try {
                 val summary = withContext(Dispatchers.IO) {
-                    val json = checkNotNull(getApplication<Application>().contentResolver.openInputStream(uri))
-                        .bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    val resolver = getApplication<Application>().contentResolver
+                    val json = checkNotNull(resolver.openInputStream(uri))
+                        .bufferedReader(Charsets.UTF_8).use { reader ->
+                            val sb = StringBuilder()
+                            val buf = CharArray(8192)
+                            var total = 0L
+                            while (true) {
+                                val read = reader.read(buf)
+                                if (read == -1) break
+                                total += read
+                                require(total <= MAX_IMPORT_BYTES) { "백업 파일이 너무 큽니다 (최대 25MB)" }
+                                sb.append(buf, 0, read)
+                            }
+                            sb.toString()
+                        }
                     val data = BackupCodec.decodeV3(json)
                     var addedEntries = 0
+                    var updatedEntries = 0
                     var skippedEntries = 0
                     var addedGoals = 0
                     var addedPlans = 0
@@ -187,13 +228,18 @@ class ExportViewModel(application: Application) : AndroidViewModel(application) 
                     var addedReflections = 0
 
                     db.withTransaction {
-                        // 1. Categories (upsert by primary key name)
+                        // 1. Categories (preserve existing isDefault flag on merge)
                         if (data.categories.isNotEmpty()) {
-                            db.categoryDao().upsertAll(data.categories)
+                            val existingCatMap = db.categoryDao().getAllOnce().associateBy { it.name }
+                            val mergedCats = data.categories.map { incoming ->
+                                val existing = existingCatMap[incoming.name]
+                                if (existing != null) incoming.copy(isDefault = existing.isDefault) else incoming
+                            }
+                            db.categoryDao().upsertAll(mergedCats)
                         }
 
                         // 2. Goals (remapping oldId -> newId)
-                        val existingGoals = db.goalDao().allForBackup()
+                        val existingGoals = db.goalDao().allForBackup().toMutableList()
                         val goalIdMap = mutableMapOf<Long, Long>()
                         for (g in data.goals) {
                             val match = existingGoals.firstOrNull {
@@ -208,33 +254,37 @@ class ExportViewModel(application: Application) : AndroidViewModel(application) 
                             if (match != null) {
                                 goalIdMap[g.id] = match.id
                             } else {
-                                val newId = db.goalDao().upsert(g.copy(id = 0L))
+                                val inserted = g.copy(id = 0L)
+                                val newId = db.goalDao().upsert(inserted)
                                 goalIdMap[g.id] = newId
+                                existingGoals.add(inserted.copy(id = newId))
                                 addedGoals++
                             }
                         }
 
                         // 3. Templates (skip identical existing template)
-                        val existingTemplates = db.templateDao().allForBackup()
+                        val existingTemplates = db.templateDao().allForBackup().toMutableList()
                         for (t in data.templates) {
                             val duplicate = existingTemplates.any {
                                 it.name == t.name &&
                                     it.category == t.category &&
                                     it.note == t.note &&
-                                    it.durationMinutes == t.durationMinutes
+                                    it.durationMinutes == t.durationMinutes &&
+                                    it.entryType == t.entryType &&
+                                    it.defaultCount == t.defaultCount
                             }
                             if (!duplicate) {
-                                db.templateDao().insert(
-                                    t.copy(
-                                        id = 0L,
-                                        goalId = t.goalId?.let { goalIdMap[it] }
-                                    )
+                                val inserted = t.copy(
+                                    id = 0L,
+                                    goalId = t.goalId?.let { goalIdMap[it] }
                                 )
+                                val newId = db.templateDao().insert(inserted)
+                                existingTemplates.add(inserted.copy(id = newId))
                                 addedTemplates++
                             }
                         }
 
-                        // 4. Entries (idempotent by syncId; patch planItemId in step 6)
+                        // 4. Entries (idempotent by syncId with updatedAt LWW)
                         val existingSyncMap = mutableMapOf<String, Long>()
                         for (chunk in data.entries.map { it.syncId }.chunked(500)) {
                             db.entryDao().existingSyncIds(chunk).forEach { pair ->
@@ -247,7 +297,21 @@ class ExportViewModel(application: Application) : AndroidViewModel(application) 
                             val existingId = existingSyncMap[e.syncId]
                             if (existingId != null) {
                                 entryIdMap[e.id] = existingId
-                                skippedEntries++
+                                val current = db.entryDao().getEntryById(existingId)
+                                if (current != null && e.updatedAt > current.updatedAt) {
+                                    db.entryDao().update(
+                                        e.copy(
+                                            id = existingId,
+                                            goalId = e.goalId?.let { goalIdMap[it] } ?: current.goalId,
+                                            planItemId = current.planItemId,
+                                            photoUrl = e.photoUrl ?: current.photoUrl,
+                                            isSynced = false
+                                        )
+                                    )
+                                    updatedEntries++
+                                } else {
+                                    skippedEntries++
+                                }
                             } else {
                                 val newId = db.entryDao().insert(
                                     e.copy(
@@ -258,6 +322,7 @@ class ExportViewModel(application: Application) : AndroidViewModel(application) 
                                     )
                                 )
                                 entryIdMap[e.id] = newId
+                                existingSyncMap[e.syncId] = newId
                                 if (e.planItemId != null) {
                                     insertedEntryPairs.add(newId to e.planItemId)
                                 }
@@ -267,26 +332,27 @@ class ExportViewModel(application: Application) : AndroidViewModel(application) 
 
                         // 5. PlanItems (remapping goalId and linkedEntryId)
                         val planItemIdMap = mutableMapOf<Long, Long>()
-                        val existingPlans = db.planItemDao().allForBackup()
+                        val existingPlans = db.planItemDao().allForBackup().toMutableList()
                         for (p in data.planItems) {
                             val dup = existingPlans.firstOrNull {
                                 it.date == p.date &&
                                     it.category == p.category &&
                                     it.title == p.title &&
                                     it.plannedMinutes == p.plannedMinutes &&
+                                    it.plannedCount == p.plannedCount &&
                                     it.scheduledStartTime == p.scheduledStartTime
                             }
                             if (dup != null) {
                                 planItemIdMap[p.id] = dup.id
                             } else {
-                                val newId = db.planItemDao().insert(
-                                    p.copy(
-                                        id = 0L,
-                                        goalId = p.goalId?.let { goalIdMap[it] },
-                                        linkedEntryId = p.linkedEntryId?.let { entryIdMap[it] }
-                                    )
+                                val inserted = p.copy(
+                                    id = 0L,
+                                    goalId = p.goalId?.let { goalIdMap[it] },
+                                    linkedEntryId = p.linkedEntryId?.let { entryIdMap[it] }
                                 )
+                                val newId = db.planItemDao().insert(inserted)
                                 planItemIdMap[p.id] = newId
+                                existingPlans.add(inserted.copy(id = newId))
                                 addedPlans++
                             }
                         }
@@ -312,8 +378,12 @@ class ExportViewModel(application: Application) : AndroidViewModel(application) 
                     }
 
                     app.container.syncManager.refreshWidgets()
+                    if (addedEntries > 0 || updatedEntries > 0) {
+                        app.container.syncManager.enqueueCloudSync()
+                    }
                     buildString {
                         append("복원 완료 · 기록 +${addedEntries}")
+                        if (updatedEntries > 0) append(" (갱신 ${updatedEntries})")
                         if (skippedEntries > 0) append(" (중복 ${skippedEntries} 제외)")
                         append(", 목표 +${addedGoals}")
                         if (addedPlans > 0) append(", 계획 +${addedPlans}")

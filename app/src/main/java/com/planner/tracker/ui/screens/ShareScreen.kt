@@ -5,6 +5,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +24,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
@@ -30,6 +32,9 @@ import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -62,10 +67,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -94,6 +102,65 @@ fun ShareScreen(
     val myGoals by viewModel.allActiveGoals.collectAsState()
     val categoriesMap = remember(categories) { categories.associateBy { it.name } }
     var isSubmitting by remember { mutableStateOf(false) }
+    var showLeaveGroupConfirm by remember { mutableStateOf(false) }
+    var showLogoutConfirm by remember { mutableStateOf(false) }
+    var pendingDeleteGroupGoalId by remember { mutableStateOf<String?>(null) }
+
+    if (showLogoutConfirm) {
+        AlertDialog(
+            onDismissRequest = { showLogoutConfirm = false },
+            title = { Text("로그아웃") },
+            text = { Text("현재 계정에서 로그아웃할까요? 로컬 기록은 그대로 유지됩니다.") },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    showLogoutConfirm = false
+                    viewModel.logoutUser()
+                }) { Text("로그아웃", color = Accent) }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { showLogoutConfirm = false }) { Text("취소") }
+            }
+        )
+    }
+
+    if (showLeaveGroupConfirm) {
+        val gid = profile?.groupId.orEmpty()
+        AlertDialog(
+            onDismissRequest = { showLeaveGroupConfirm = false },
+            title = { Text("그룹 탈퇴") },
+            text = { Text("그룹($gid)에서 탈퇴할까요? 이후 공유 피드를 볼 수 없습니다.") },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    showLeaveGroupConfirm = false
+                    isSubmitting = true
+                    viewModel.leaveGroup(gid) { _, msg ->
+                        isSubmitting = false
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    }
+                }) { Text("탈퇴", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { showLeaveGroupConfirm = false }) { Text("취소") }
+            }
+        )
+    }
+
+    pendingDeleteGroupGoalId?.let { gId ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteGroupGoalId = null },
+            title = { Text("공유 목표 삭제") },
+            text = { Text("그룹에 공유한 이 목표를 삭제할까요? 내 로컬 목표는 유지됩니다.") },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    viewModel.deleteGroupGoal(gId)
+                    pendingDeleteGroupGoalId = null
+                }) { Text("삭제", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { pendingDeleteGroupGoalId = null }) { Text("취소") }
+            }
+        )
+    }
 
     Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         when {
@@ -131,7 +198,7 @@ fun ShareScreen(
                         Toast.makeText(context, if (ok) "그룹 생성 완료: $msg" else msg, Toast.LENGTH_LONG).show()
                     }
                 },
-                onLogout = { viewModel.logoutUser() }
+                onLogout = { showLogoutConfirm = true }
             )
             else -> {
                 val groupId = profile?.groupId.orEmpty()
@@ -142,15 +209,12 @@ fun ShareScreen(
                     GroupHeader(
                         groupCode = groupId,
                         userName = displayName,
-                        onLogout = { viewModel.logoutUser() },
-                        onLeaveGroup = {
-                            isSubmitting = true
-                            viewModel.leaveGroup(groupId) { _, msg ->
-                                isSubmitting = false
-                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                        onRefresh = { viewModel.syncUnsyncedEntries() }
+                        onLogout = { showLogoutConfirm = true },
+                        onLeaveGroup = { showLeaveGroupConfirm = true },
+                        onRefresh = {
+                            viewModel.syncUnsyncedEntries()
+                            Toast.makeText(context, "동기화를 요청했습니다.", Toast.LENGTH_SHORT).show()
+                        }
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant, thickness = 1.dp)
 
@@ -210,8 +274,8 @@ fun ShareScreen(
                                                         Text("$pct% 달성", fontSize = 11.sp, color = color)
                                                     }
                                                     if (sg.userId == uid) {
-                                                        IconButton(onClick = { viewModel.deleteGroupGoal(sg.id) }, modifier = Modifier.size(28.dp)) {
-                                                            Icon(Icons.Default.Delete, contentDescription = "공유 취소", modifier = Modifier.size(16.dp))
+                                                        IconButton(onClick = { pendingDeleteGroupGoalId = sg.id }, modifier = Modifier.size(36.dp)) {
+                                                            Icon(Icons.Default.Delete, contentDescription = "공유 목표 삭제", modifier = Modifier.size(16.dp))
                                                         }
                                                     }
                                                 }
@@ -256,7 +320,17 @@ fun ShareScreen(
         }
 
         if (isSubmitting) {
-            Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.4f)), contentAlignment = Alignment.Center) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.4f))
+                    .clickable(
+                        indication = null,
+                        interactionSource = remember { MutableInteractionSource() },
+                        onClick = {}
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
                 CircularProgressIndicator(color = Accent)
             }
         }
@@ -276,9 +350,9 @@ fun FeedItemCard(
     val displayName = cat?.displayName ?: entry.category
     val color = if (cat != null) categoryColorFromHex(cat.colorHex) else Accent
 
-    val summaryText = when (entry.entryType) {
-        "COUNT" -> "${entry.count}회 완료"
-        "EVENT" -> "이벤트 기록"
+    val summaryText = when {
+        entry.entryType == "COUNT" || (entry.entryType != "EVENT" && entry.count > 0 && entry.durationSeconds == 0 && entry.minutes == 0) -> "${entry.count}회 완료"
+        entry.entryType == "EVENT" -> "이벤트 기록"
         else -> {
             val sec = if (entry.durationSeconds > 0) entry.durationSeconds else entry.minutes * 60
             "${TimeUtils.formatDurationSeconds(sec)} 기록"
@@ -354,14 +428,20 @@ fun FeedItemCard(
 
             // Emoji Reaction Bar
             Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 val ownEmoji = entry.reactions[currentUserId]
+                val emojiNames = mapOf("👍" to "좋아요", "🔥" to "응원 불꽃", "👏" to "박수", "💪" to "화이팅")
                 reactionEmojis.forEach { emoji ->
                     val count = entry.reactions.values.count { it == emoji }
                     val selected = ownEmoji == emoji
+                    val desc = "${emojiNames[emoji] ?: emoji} ${count}명" + if (selected) ", 선택됨" else ""
                     FilterChip(
                         selected = selected,
                         onClick = { onToggleReaction(emoji) },
+                        modifier = Modifier.semantics { contentDescription = desc },
                         label = { Text(if (count > 0) "$emoji $count" else emoji, fontSize = 12.sp) }
                     )
                 }
@@ -379,8 +459,9 @@ fun ShareAuthCard(
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var displayName by remember { mutableStateOf("") }
+    var passwordVisible by remember { mutableStateOf(false) }
 
-    Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+    Box(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), contentAlignment = Alignment.Center) {
         Card(
             shape = RoundedCornerShape(24.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
@@ -425,19 +506,26 @@ fun ShareAuthCard(
                 OutlinedTextField(
                     value = password,
                     onValueChange = { password = it },
-                    label = { Text("비밀번호") },
-                    visualTransformation = PasswordVisualTransformation(),
+                    label = { Text("비밀번호 (6자 이상)") },
+                    visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                            Icon(
+                                if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = if (passwordVisible) "비밀번호 숨기기" else "비밀번호 보기"
+                            )
+                        }
+                    },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(20.dp))
                 Button(
+                    enabled = email.isNotBlank() && password.length >= 6,
                     onClick = {
-                        if (email.isNotBlank() && password.isNotBlank()) {
-                            if (selectedTab == 0) onLogin(email.trim(), password.trim())
-                            else onRegister(email.trim(), password.trim(), displayName.trim().ifBlank { "멤버" })
-                        }
+                        if (selectedTab == 0) onLogin(email.trim(), password.trim())
+                        else onRegister(email.trim(), password.trim(), displayName.trim().ifBlank { "멤버" })
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = Accent),
                     modifier = Modifier.fillMaxWidth().height(48.dp)
@@ -457,7 +545,7 @@ fun ShareGroupCard(
     var groupName by remember { mutableStateOf("") }
     var isCreating by remember { mutableStateOf(false) }
 
-    Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+    Box(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), contentAlignment = Alignment.Center) {
         Card(
             shape = RoundedCornerShape(24.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
@@ -470,7 +558,7 @@ fun ShareGroupCard(
                     Column(modifier = Modifier.fillMaxWidth()) {
                         OutlinedTextField(value = groupCode, onValueChange = { groupCode = it }, label = { Text("초대 코드 (GP- 포함)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         Spacer(Modifier.height(12.dp))
-                        Button(onClick = { if (groupCode.isNotBlank()) onJoinGroup(groupCode.trim()) }, colors = ButtonDefaults.buttonColors(containerColor = Accent), modifier = Modifier.fillMaxWidth()) {
+                        Button(enabled = groupCode.isNotBlank(), onClick = { onJoinGroup(groupCode.trim()) }, colors = ButtonDefaults.buttonColors(containerColor = Accent), modifier = Modifier.fillMaxWidth().height(48.dp)) {
                             Text("그룹 가입", color = Color.White, fontWeight = FontWeight.Bold)
                         }
                         Spacer(Modifier.height(12.dp))
@@ -481,7 +569,7 @@ fun ShareGroupCard(
                     Column(modifier = Modifier.fillMaxWidth()) {
                         OutlinedTextField(value = groupName, onValueChange = { groupName = it }, label = { Text("새 그룹 이름") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         Spacer(Modifier.height(12.dp))
-                        Button(onClick = { if (groupName.isNotBlank()) onCreateGroup(groupName.trim()) }, colors = ButtonDefaults.buttonColors(containerColor = Accent), modifier = Modifier.fillMaxWidth()) {
+                        Button(enabled = groupName.isNotBlank(), onClick = { onCreateGroup(groupName.trim()) }, colors = ButtonDefaults.buttonColors(containerColor = Accent), modifier = Modifier.fillMaxWidth().height(48.dp)) {
                             Text("새 그룹 생성", color = Color.White, fontWeight = FontWeight.Bold)
                         }
                         Spacer(Modifier.height(12.dp))
@@ -514,10 +602,15 @@ fun GroupHeader(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("초대 코드: $groupCode", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.width(4.dp))
-                    Icon(Icons.Default.ContentCopy, contentDescription = "복사", tint = Accent, modifier = Modifier.size(14.dp).clickable {
-                        clipboard.setText(AnnotatedString(groupCode))
-                        Toast.makeText(context, "초대 코드가 복사되었습니다.", Toast.LENGTH_SHORT).show()
-                    })
+                    IconButton(
+                        onClick = {
+                            clipboard.setText(AnnotatedString(groupCode))
+                            Toast.makeText(context, "초대 코드가 복사되었습니다.", Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(Icons.Default.ContentCopy, contentDescription = "초대 코드 복사", tint = Accent, modifier = Modifier.size(16.dp))
+                    }
                 }
             }
             Row {
@@ -533,7 +626,13 @@ fun GroupHeader(
                 Spacer(Modifier.width(6.dp))
                 Text("$userName 님", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Text("로그아웃", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Accent, modifier = Modifier.clickable { onLogout() })
+            Text(
+                "로그아웃",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = Accent,
+                modifier = Modifier.clickable { onLogout() }.padding(horizontal = 8.dp, vertical = 6.dp)
+            )
         }
     }
 }

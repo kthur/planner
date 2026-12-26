@@ -3,6 +3,7 @@ package com.planner.tracker.data
 import android.net.Uri
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.firestore.FieldPath
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
@@ -13,6 +14,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.tasks.await
+import java.security.MessageDigest
 import java.util.UUID
 import kotlin.coroutines.resume
 
@@ -100,6 +102,17 @@ object CloudService {
         awaitClose { registration.remove() }
     }
 
+    suspend fun getUserProfileOnce(uid: String): UserProfile? {
+        return try {
+            val snapshot = firestore.collection("users").document(uid).get().await()
+            if (snapshot.exists()) snapshot.toObject(UserProfile::class.java) else null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     suspend fun registerUser(email: String, password: String, displayName: String): Result<FirebaseUser> {
         return try {
             val authResult = suspendCancellableCoroutine<Result<FirebaseUser>> { continuation ->
@@ -120,7 +133,11 @@ object CloudService {
             if (authResult.isSuccess) {
                 val user = authResult.getOrThrow()
                 suspendCancellableCoroutine<Result<FirebaseUser>> { continuation ->
-                    val profile = UserProfile(uid = user.uid, email = email, displayName = displayName)
+                    val profile = UserProfile(
+                        uid = user.uid,
+                        email = email.trim().take(254),
+                        displayName = displayName.trim().take(100)
+                    )
                     firestore.collection("users").document(user.uid).set(profile)
                         .addOnCompleteListener { task ->
                             if (task.isSuccessful) {
@@ -133,6 +150,8 @@ object CloudService {
             } else {
                 authResult
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -160,13 +179,32 @@ object CloudService {
         auth.signOut()
     }
 
+    private fun tokenDocId(token: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(token.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }.take(64)
+    }
+
     suspend fun saveFcmToken(uid: String, token: String): Result<Unit> = try {
         val cleanToken = token.trim()
         if (cleanToken.isNotEmpty() && cleanToken.length <= 512) {
-            val tokenDocId = cleanToken.hashCode().toUInt().toString(16) + "_" + cleanToken.takeLast(12).filter { it.isLetterOrDigit() }
             firestore.collection("users").document(uid)
-                .collection("fcmTokens").document(tokenDocId.take(128))
+                .collection("fcmTokens").document(tokenDocId(cleanToken))
                 .set(mapOf("token" to cleanToken, "updatedAt" to System.currentTimeMillis()))
+                .await()
+        }
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
+    suspend fun deleteFcmToken(uid: String, token: String): Result<Unit> = try {
+        val cleanToken = token.trim()
+        if (cleanToken.isNotEmpty() && cleanToken.length <= 512) {
+            firestore.collection("users").document(uid)
+                .collection("fcmTokens").document(tokenDocId(cleanToken))
+                .delete()
                 .await()
         }
         Result.success(Unit)
@@ -236,11 +274,21 @@ object CloudService {
         val updatedAtSafe = if (entry.updatedAt > 0L) entry.updatedAt else now
         firestore.runTransaction { tx ->
             val legacy = entry.legacyId?.let { tx.get(entries.document(it.toString())) }
-            val current = legacy?.takeIf { it.getString("userId") == uid }
-                ?: tx.get(entries.document(entry.syncId))
+            val syncDoc = tx.get(entries.document(entry.syncId))
+            val current = legacy?.takeIf { it.getString("userId") == uid } ?: syncDoc
             if (delete) {
-                if (current.exists()) tx.delete(current.reference)
+                if (legacy != null && legacy.exists() && legacy.getString("userId") == uid) {
+                    tx.delete(legacy.reference)
+                }
+                if (syncDoc.exists() && syncDoc.getString("userId") == uid) {
+                    tx.delete(syncDoc.reference)
+                }
             } else if (current.exists()) {
+                val remoteUpdatedAt = current.getLong("updatedAt") ?: 0L
+                if (updatedAtSafe < remoteUpdatedAt) {
+                    // Remote copy is newer; skip overwriting (Last-Write-Wins)
+                    return@runTransaction Unit
+                }
                 val updates = mutableMapOf<String, Any?>(
                     "category" to entry.category.take(100),
                     "minutes" to entry.minutes.coerceIn(0, 1_000_000),
@@ -252,9 +300,11 @@ object CloudService {
                     "locationName" to locName,
                     "userName" to name.take(100),
                     "date" to entry.date.coerceAtLeast(0L),
-                    "updatedAt" to updatedAtSafe,
-                    "goalProgressSnapshot" to goalProgressSnapshot
+                    "updatedAt" to updatedAtSafe
                 )
+                if (goalProgressSnapshot != null) {
+                    updates["goalProgressSnapshot"] = goalProgressSnapshot
+                }
                 tx.update(current.reference, updates)
             } else {
                 tx.set(
@@ -329,30 +379,56 @@ object CloudService {
         groupId: String,
         goal: SharedGoal
     ): Result<Unit> = try {
+        val now = System.currentTimeMillis()
+        val safePeriod = if (goal.periodType in setOf("DAILY", "WEEKLY", "MONTHLY", "CUSTOM")) goal.periodType else "WEEKLY"
+        val safeTargetType = if (goal.targetType in setOf("DURATION", "COUNT", "BOTH")) goal.targetType else "DURATION"
+        val safeStatus = if (goal.status in setOf("ACTIVE", "COMPLETED", "ARCHIVED")) goal.status else "ACTIVE"
+        val safeStart = goal.startDate.coerceAtLeast(0L)
+        val safeEnd = if (goal.endDate == 0L) 0L else maxOf(safeStart, goal.endDate)
+        val sanitized = goal.copy(
+            userName = goal.userName.take(100),
+            title = goal.title.take(120),
+            category = goal.category.take(100),
+            periodType = safePeriod,
+            periodKey = goal.periodKey.take(32),
+            startDate = safeStart,
+            endDate = safeEnd,
+            targetType = safeTargetType,
+            targetMinutes = goal.targetMinutes.coerceIn(0, 1_000_000),
+            targetCount = goal.targetCount.coerceIn(0, 1_000_000),
+            currentMinutes = goal.currentMinutes.coerceIn(0, 10_000_000),
+            currentCount = goal.currentCount.coerceIn(0, 10_000_000),
+            progressRatio = goal.progressRatio.coerceIn(0.0, 1000.0),
+            status = safeStatus,
+            createdAt = if (goal.createdAt > 0L) goal.createdAt else now,
+            updatedAt = if (goal.updatedAt > 0L) goal.updatedAt else now
+        )
         val ref = firestore.collection("groups").document(groupId)
-            .collection("goals").document(goal.id)
+            .collection("goals").document(sanitized.id)
         firestore.runTransaction { tx ->
             val snap = tx.get(ref)
             if (snap.exists()) {
+                val remoteUpdated = snap.getLong("updatedAt") ?: 0L
+                if (sanitized.updatedAt < remoteUpdated) return@runTransaction Unit
                 tx.update(
                     ref,
                     mapOf(
-                        "title" to goal.title.take(120),
-                        "category" to goal.category.take(100),
-                        "periodType" to goal.periodType,
-                        "targetType" to goal.targetType,
-                        "targetMinutes" to goal.targetMinutes.coerceIn(0, 1_000_000),
-                        "targetCount" to goal.targetCount.coerceIn(0, 1_000_000),
-                        "currentMinutes" to goal.currentMinutes.coerceIn(0, 10_000_000),
-                        "currentCount" to goal.currentCount.coerceIn(0, 10_000_000),
-                        "progressRatio" to goal.progressRatio.coerceIn(0.0, 1000.0),
-                        "status" to goal.status,
-                        "userName" to goal.userName.take(100),
-                        "updatedAt" to System.currentTimeMillis()
+                        "title" to sanitized.title,
+                        "category" to sanitized.category,
+                        "periodType" to sanitized.periodType,
+                        "targetType" to sanitized.targetType,
+                        "targetMinutes" to sanitized.targetMinutes,
+                        "targetCount" to sanitized.targetCount,
+                        "currentMinutes" to sanitized.currentMinutes,
+                        "currentCount" to sanitized.currentCount,
+                        "progressRatio" to sanitized.progressRatio,
+                        "status" to sanitized.status,
+                        "userName" to sanitized.userName,
+                        "updatedAt" to sanitized.updatedAt
                     )
                 )
             } else {
-                tx.set(ref, goal)
+                tx.set(ref, sanitized)
             }
             Unit
         }.await()
@@ -377,7 +453,7 @@ object CloudService {
         return suspendCancellableCoroutine { continuation ->
             val docRef = firestore.collection("groups").document(groupId)
                 .collection("entries").document(entryId)
-            docRef.update("reactions.$userId", emoji.take(32))
+            docRef.update(FieldPath.of("reactions", userId), emoji.take(32))
                 .addOnSuccessListener {
                     continuation.resume(Result.success(Unit))
                 }
