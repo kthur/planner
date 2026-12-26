@@ -91,9 +91,22 @@ const goalDoc = update(goalPath,{
 await check('a',[update(goalPath,{id:s('g1'),userId:s('b')})],403) // cannot spoof userId
 await check('b',[goalDoc],200)
 await check('a',goalPath,200) // member read allowed
+await check('c',goalPath,403) // non-member denied read
+await check('c',[update(group+'/goals/g_bad',{id:s('g_bad'),userId:s('c'),startDate:n(10),endDate:n(20)})],403) // non-member denied write
+await check('b',[update(group+'/goals/g_bad',{id:s('g_bad'),userId:s('b'),startDate:n(2000),endDate:n(1000)})],403) // endDate < startDate rejected
+await check('a',[update(path,{createdAt:n(999)},'createdAt')],403) // createdAt immutable
 await check('b',[update(goalPath,{currentMinutes:n(120),progressRatio:d(0.66),updatedAt:n(1600)},'currentMinutes','progressRatio','updatedAt')],200)
 await check('b',[update(goalPath,{periodKey:s('2027-W01')},'periodKey')],403) // immutable field
 await check('a',[update(goalPath,{status:s('COMPLETED')},'status')],200) // group creator allowed
+
+// Non-creator member 'c' permissions check
+await check('c',[membership('appendMissingElements','c'),profile('c')],200)
+await check('c',goalPath,200)
+await check('c',[update(goalPath,{status:s('ARCHIVED')},'status')],403)
+await check('c',[{delete:base+'/'+goalPath}],403)
+await check('c',[{delete:base+'/'+path}],403)
+await check('c',[membership('removeAllFromArray','c'),update('users/c',{},'groupId')],200)
+
 await check('b',[{delete:base+'/'+goalPath}],200)
 
 // FCM tokens private per user
@@ -101,6 +114,7 @@ const tokPath = 'users/a/fcmTokens/t1'
 await check('a',[update(tokPath,{token:s('fcm_abc'),updatedAt:n(123)})],200)
 await check('b',[update(tokPath,{token:s('evil'),updatedAt:n(123)})],403)
 await check('b',tokPath,403)
+await check('c',tokPath,403)
 await check('a',[update(tokPath,{token:s('fcm_abc'),extra:s('no')})],403)
 
 // Member leave and cleanup

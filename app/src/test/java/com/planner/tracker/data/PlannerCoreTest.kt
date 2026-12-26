@@ -54,6 +54,20 @@ class PlannerCoreTest {
         assertTrue(csv.contains("\"a\"\"b\nc\""))
     }
 
+    @Test fun csvSanitizesFormulaInjection() {
+        val row = Entry(date = 1, category = "=SUM(1,2)", note = "+cmd|'/C calc'!A0", locationName = "@evil")
+        val csv = buildString { CsvExport.write(listOf(row), this) }
+        assertTrue(csv.contains("\"'=SUM(1,2)\""))
+        assertTrue(csv.contains("\"'+cmd|'/C calc'!A0\""))
+        assertTrue(csv.contains("\"'@evil\""))
+    }
+
+    @Test fun streakTracksAtRiskWhenYesterdayLogged() {
+        val today = LocalDate.parse("2024-03-03")
+        val dates = listOf(ms("2024-03-01"), ms("2024-03-02"))
+        assertEquals(Streaks(current = 0, longest = 2, atRisk = 2), Streaks.calculate(dates, zone, today))
+    }
+
     @Test fun syncIdentitySurvivesEdit() {
         val row = Entry(id = 1, date = 1, category = "a")
         assertEquals(row.syncId, row.copy(minutes = 20).syncId)

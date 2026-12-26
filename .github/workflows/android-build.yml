@@ -119,7 +119,7 @@ jobs:
 
   release-build:
     runs-on: ubuntu-latest
-    needs: build
+    needs: [build, firestore-rules-test]
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     permissions:
       contents: write

@@ -79,4 +79,68 @@ class GoalProgressUseCaseTest {
         assertEquals(50, p.currentMinutes)
         assertEquals(85, useCase.suggestAdjustedTarget(100))
     }
+
+    @Test fun bothTargetRejectsZeroTargets() {
+        val ref = dayMs("2026-12-26")
+        val goal = Goal(id = 2, yearMonth = "2026-12", category = "reading", periodType = "DAILY", targetType = "BOTH", targetMinutes = 0, targetCount = 0)
+        val p = useCase.calculateProgress(goal, emptyList(), ref, 2026, 12, zone)
+        assertFalse(p.isAchieved)
+        assertEquals(0f, p.progressRatio, 0.001f)
+        assertEquals(PaceStatus.NOT_STARTED, p.paceStatus)
+    }
+
+    @Test fun largeTargetMinutesDoesNotOverflowAndNegativeEntriesClamped() {
+        val ref = dayMs("2026-12-26")
+        val goal = Goal(id = 3, yearMonth = "2026-12", category = "work", periodType = "MONTHLY", targetMinutes = 40_000_000)
+        val entries = listOf(
+            Entry(id = 1, date = ref, category = "work", minutes = -10, durationSeconds = -600, count = -3, goalId = 3),
+            Entry(id = 2, date = ref, category = "work", minutes = 60, durationSeconds = 3600, count = 2, goalId = 3)
+        )
+        val p = useCase.calculateProgress(goal, entries, ref, 2026, 12, zone)
+        assertEquals(3600, p.currentSeconds)
+        assertEquals(2, p.currentCount)
+        assertFalse(p.isAchieved)
+        assertTrue(p.timeRatio > 0f && p.timeRatio < 0.01f)
+    }
+
+    @Test fun buildGoalCoercesNegativeAndReopensCompletedWhenTargetIncreased() {
+        val ref = dayMs("2026-12-26")
+        val existing = Goal(
+            id = 4,
+            yearMonth = "2026-12",
+            category = "exercise",
+            periodType = "MONTHLY",
+            targetMinutes = 60,
+            status = "COMPLETED",
+            isCompleted = true,
+            completedAt = ref
+        )
+        val reopened = useCase.buildGoal(
+            existing = existing,
+            yearMonth = "2026-12",
+            category = "exercise",
+            title = "운동 늘리기",
+            periodType = "MONTHLY",
+            targetMinutes = 120,
+            targetCount = -5,
+            deadline = 0L,
+            referenceDateMs = ref,
+            zone = zone
+        )
+        assertEquals("DURATION", reopened.targetType)
+        assertEquals(0, reopened.targetCount)
+        assertEquals("ACTIVE", reopened.status)
+        assertFalse(reopened.isCompleted)
+        assertNull(reopened.completedAt)
+    }
+
+    @Test fun explicitZoneControlsRangeBoundaries() {
+        val utc = ZoneId.of("UTC")
+        val seoul = ZoneId.of("Asia/Seoul")
+        val ref = LocalDate.parse("2026-12-26").atStartOfDay(utc).toInstant().toEpochMilli()
+        val goal = Goal(id = 5, category = "study", periodType = "DAILY", targetMinutes = 30)
+        val utcRange = useCase.resolveRange(goal, ref, 2026, 12, utc)
+        val seoulRange = useCase.resolveRange(goal, ref, 2026, 12, seoul)
+        assertEquals(9 * 3600_000L, utcRange.first - seoulRange.first)
+    }
 }

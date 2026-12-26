@@ -72,7 +72,7 @@ fun parseCategoryColor(colorHex: String?): Color {
     }
 }
 
-private fun formatDurationShort(totalSeconds: Int): String {
+internal fun formatDurationShort(totalSeconds: Int): String {
     val sec = totalSeconds.coerceAtLeast(0)
     return when {
         sec == 0 -> "0분"
