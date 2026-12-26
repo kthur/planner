@@ -5,7 +5,10 @@ const url = 'http://127.0.0.1:18790/v1/' + base
 const id = 'GP-' + Date.now()
 const group = 'groups/' + id
 const path = group + '/entries/e'
+const goalPath = group + '/goals/g1'
 const s = stringValue => ({stringValue})
+const n = integerValue => ({integerValue: String(integerValue)})
+const d = doubleValue => ({doubleValue})
 const list = (...uids) => ({arrayValue:{values:uids.map(s)}})
 const update = (p, fields, ...mask) => ({update:{name:base+'/'+p,fields}, ...(mask.length?{updateMask:{fieldPaths:mask}}:{})})
 const profile = uid => update('users/'+uid,{groupId:s(id)})
@@ -20,6 +23,8 @@ async function check(uid, operation, status) {
   if(res.status !== status) throw Error(JSON.stringify(operation)+' '+await res.text())
   console.log(uid,status,get?operation:operation[0].update?.name || 'delete')
 }
+
+// Existing membership + entry contract checks
 await check('a',[update(group,{groupId:s(id),createdBy:s('a'),members:list('a')}),profile('a')],200)
 await check('b',group,403)
 await check('b',[members('a','b','c'),profile('b')],403)
@@ -35,6 +40,70 @@ await check('b',[reaction('a')],403)
 await check('b',[update(path,{note:s('no')},'note')],403)
 await check('a',[update(path,{note:s('changed')},'note')],200)
 await check('a',[update(path,{userId:s('b')},'userId')],403)
+
+// Expanded entry allowlist (v15) checks
+await check('a',[update(path,{
+  locationName: s('강남역'),
+  entryType: s('DURATION'),
+  count: n(0),
+  durationSeconds: n(45),
+  updatedAt: n(1735200000000),
+  goalProgressSnapshot: { mapValue: { fields: {
+    goalId: n(1),
+    title: s('매일 운동'),
+    category: s('exercise'),
+    periodType: s('DAILY'),
+    targetType: s('DURATION'),
+    targetMinutes: n(30),
+    targetCount: n(0),
+    currentMinutes: n(15),
+    currentCount: n(0),
+    progressRatio: d(0.5),
+    status: s('ACTIVE')
+  }}}
+}, 'locationName','entryType','count','durationSeconds','updatedAt','goalProgressSnapshot')],200)
+await check('a',[update(path,{entryType:s('INVALID')},'entryType')],403)
+await check('a',[update(path,{extraField:s('nope')},'extraField')],403)
+// Toggle off reaction with empty string
+await check('b',[update(path,{reactions:{mapValue:{fields:{b:s('')}}}},'reactions.b')],200)
+
+// Group goals checks
+const goalDoc = update(goalPath,{
+  id: s('g1'),
+  userId: s('b'),
+  userName: s('Bob'),
+  title: s('주 3시간 공부'),
+  category: s('study'),
+  periodType: s('WEEKLY'),
+  periodKey: s('2026-W52'),
+  startDate: n(1000),
+  endDate: n(2000),
+  targetType: s('DURATION'),
+  targetMinutes: n(180),
+  targetCount: n(0),
+  currentMinutes: n(60),
+  currentCount: n(0),
+  progressRatio: d(0.33),
+  status: s('ACTIVE'),
+  createdAt: n(1000),
+  updatedAt: n(1500)
+})
+await check('a',[update(goalPath,{id:s('g1'),userId:s('b')})],403) // cannot spoof userId
+await check('b',[goalDoc],200)
+await check('a',goalPath,200) // member read allowed
+await check('b',[update(goalPath,{currentMinutes:n(120),progressRatio:d(0.66),updatedAt:n(1600)},'currentMinutes','progressRatio','updatedAt')],200)
+await check('b',[update(goalPath,{periodKey:s('2027-W01')},'periodKey')],403) // immutable field
+await check('a',[update(goalPath,{status:s('COMPLETED')},'status')],200) // group creator allowed
+await check('b',[{delete:base+'/'+goalPath}],200)
+
+// FCM tokens private per user
+const tokPath = 'users/a/fcmTokens/t1'
+await check('a',[update(tokPath,{token:s('fcm_abc'),updatedAt:n(123)})],200)
+await check('b',[update(tokPath,{token:s('evil'),updatedAt:n(123)})],403)
+await check('b',tokPath,403)
+await check('a',[update(tokPath,{token:s('fcm_abc'),extra:s('no')})],403)
+
+// Member leave and cleanup
 await check('b',[membership('removeAllFromArray','b'),update('users/b',{},'groupId')],200)
 await check('b',path,403)
 await check('a',[{delete:base+'/'+path}],200)

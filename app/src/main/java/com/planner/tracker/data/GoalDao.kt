@@ -15,10 +15,26 @@ interface GoalDao {
     suspend fun restore(goals: List<Goal>)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsert(goal: Goal)
+    suspend fun upsert(goal: Goal): Long
 
     @Query("SELECT * FROM goals ORDER BY id DESC")
     fun getAllGoals(): Flow<List<Goal>>
+
+    @Query("SELECT * FROM goals WHERE status = 'ACTIVE' ORDER BY id DESC")
+    suspend fun getActiveGoalsOnce(): List<Goal>
+
+    @Query("SELECT * FROM goals WHERE status != 'ARCHIVED' ORDER BY id DESC")
+    fun getNonArchivedGoals(): Flow<List<Goal>>
+
+    @Query("""
+        SELECT * FROM goals
+        WHERE status != 'ARCHIVED' AND (
+            (startDate > 0 AND endDate > 0 AND startDate <= :rangeEnd AND endDate >= :rangeStart)
+            OR ((startDate = 0 OR endDate = 0) AND yearMonth = :yearMonth)
+        )
+        ORDER BY id DESC
+    """)
+    fun getGoalsOverlappingRange(rangeStart: Long, rangeEnd: Long, yearMonth: String): Flow<List<Goal>>
 
     @Query("SELECT * FROM goals WHERE yearMonth = :yearMonth ORDER BY id DESC")
     fun getGoalsByMonth(yearMonth: String): Flow<List<Goal>>
@@ -31,6 +47,9 @@ interface GoalDao {
 
     @Query("SELECT * FROM goals WHERE id = :id LIMIT 1")
     suspend fun getGoalById(id: Long): Goal?
+
+    @Query("UPDATE goals SET status = 'ARCHIVED' WHERE id = :id")
+    suspend fun archiveById(id: Long)
 
     @Query("DELETE FROM goals WHERE id = :id")
     suspend fun deleteById(id: Long)

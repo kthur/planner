@@ -20,22 +20,19 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.planner.tracker.data.CategoryEntity
 import com.planner.tracker.data.DailyStat
+import com.planner.tracker.data.Repository
 import com.planner.tracker.ui.theme.Accent
 import com.planner.tracker.ui.theme.categoryColorFromHex
 import java.util.Calendar
-import java.util.Date
 
 @Composable
 internal fun MonthCalendar(
@@ -45,18 +42,32 @@ internal fun MonthCalendar(
     categoryMap: Map<String, CategoryEntity>,
     onDateClick: (Long) -> Unit
 ) {
-    val cal = remember { Calendar.getInstance() }
     val dayNames = listOf("일", "월", "화", "수", "목", "금", "토")
-
-    cal.set(year, month - 1, 1)
+    val cal = remember(year, month) {
+        Calendar.getInstance().apply {
+            set(year, month - 1, 1, 0, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+    }
     val firstDayOfWeek = cal.get(Calendar.DAY_OF_WEEK) - 1
     val daysInMonth = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
 
-    Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), modifier = Modifier.fillMaxWidth()) {
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        modifier = Modifier.fillMaxWidth()
+    ) {
         Column(modifier = Modifier.padding(12.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                 dayNames.forEach { name ->
-                    Text(text = name, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
+                    Text(
+                        text = name,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
             Spacer(modifier = Modifier.height(8.dp))
@@ -70,18 +81,14 @@ internal fun MonthCalendar(
                             Spacer(modifier = Modifier.weight(1f))
                         } else {
                             val currentDay = day
-                            cal.set(year, month - 1, currentDay)
-                            cal.set(Calendar.HOUR_OF_DAY, 0)
-                            cal.set(Calendar.MINUTE, 0)
-                            cal.set(Calendar.SECOND, 0)
-                            cal.set(Calendar.MILLISECOND, 0)
-                            val dayMillis = cal.timeInMillis
+                            val dayMillis = Calendar.getInstance().apply {
+                                set(year, month - 1, currentDay, 0, 0, 0)
+                                set(Calendar.MILLISECOND, 0)
+                            }.timeInMillis
                             val categories = dailyCategoryMap[dayMillis]
-
-                            val primaryCatColor = if (categories != null && categories.isNotEmpty()) {
-                                val firstCatInfo = categoryMap[categories.first()]
-                                if (firstCatInfo != null) categoryColorFromHex(firstCatInfo.colorHex) else Accent
-                            } else null
+                            val primaryCatColor = categories?.firstOrNull()?.let { firstCat ->
+                                categoryMap[firstCat]?.let { categoryColorFromHex(it.colorHex) } ?: Accent
+                            }
 
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -101,14 +108,13 @@ internal fun MonthCalendar(
                                 Text(
                                     text = currentDay.toString(),
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = if (primaryCatColor != null) primaryCatColor else MaterialTheme.colorScheme.onBackground,
+                                    color = primaryCatColor ?: MaterialTheme.colorScheme.onBackground,
                                     fontWeight = if (categories != null) FontWeight.Bold else FontWeight.Normal
                                 )
                                 if (categories != null && categories.size > 1) {
                                     Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                                         categories.take(3).forEach { catName ->
-                                            val catInfo = categoryMap[catName]
-                                            val dotColor = if (catInfo != null) categoryColorFromHex(catInfo.colorHex) else Accent
+                                            val dotColor = categoryMap[catName]?.let { categoryColorFromHex(it.colorHex) } ?: Accent
                                             Box(Modifier.size(4.dp).clip(CircleShape).background(dotColor))
                                         }
                                     }
@@ -123,48 +129,76 @@ internal fun MonthCalendar(
     }
 }
 
+/**
+ * Fixed HeatmapCalendar accepting explicit (year, month) and strictly separating duration (seconds) vs count mode.
+ */
 @Composable
-internal fun HeatmapCalendar(monthlyDailyStats: List<DailyStat>) {
-    val cal = remember { Calendar.getInstance() }
-    val dayNames = listOf("", "월", "", "수", "", "금", "")
+internal fun HeatmapCalendar(
+    year: Int,
+    month: Int,
+    monthlyDailyStats: List<DailyStat>,
+    showCountMode: Boolean = false
+) {
+    val dayNames = listOf("월", "화", "수", "목", "금", "토", "일")
+    val valueOf: (DailyStat) -> Int = { if (showCountMode) it.totalCount else it.totalSeconds }
+    val maxVal = monthlyDailyStats.maxOfOrNull(valueOf)?.coerceAtLeast(1) ?: 1
 
-    val maxVal = monthlyDailyStats.maxOfOrNull { it.totalMinutes + it.totalCount } ?: 1
+    val dailyMap = remember(monthlyDailyStats, showCountMode) {
+        monthlyDailyStats.associate { stat ->
+            Repository.getDayRange(stat.date).first to valueOf(stat)
+        }
+    }
 
-    Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), modifier = Modifier.fillMaxWidth()) {
+    val firstOfMonth = remember(year, month) {
+        Calendar.getInstance().apply {
+            set(year, month - 1, 1, 0, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+    }
+    val startMs = remember(year, month) { Repository.getWeekRange(firstOfMonth.timeInMillis).first }
+    val endMs = remember(year, month) { Repository.getMonthRange(year, month).second }
+
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        modifier = Modifier.fillMaxWidth()
+    ) {
         Column(modifier = Modifier.padding(12.dp)) {
-            Text(text = "히트맵", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(
+                text = if (showCountMode) "히트맵 (횟수 기준)" else "히트맵 (시간 기준)",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
             Spacer(modifier = Modifier.height(8.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                 dayNames.forEach { name ->
-                    Text(text = name, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
+                    Text(
+                        text = name,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
             Spacer(modifier = Modifier.height(4.dp))
 
-            cal.timeInMillis = monthlyDailyStats.minOfOrNull { it.date } ?: System.currentTimeMillis()
-            cal.set(Calendar.DAY_OF_MONTH, 1)
-            val startCal = cal.clone() as Calendar
-            startCal.timeInMillis = com.planner.tracker.data.Repository.getWeekRange(cal.timeInMillis).first
-            val endCal = cal.clone() as Calendar
-            endCal.set(Calendar.DAY_OF_MONTH, cal.getActualMaximum(Calendar.DAY_OF_MONTH))
-            val dailyMap = remember(monthlyDailyStats) {
-                monthlyDailyStats.associate { it.date to (it.totalMinutes + it.totalCount) }
-            }
-
+            val currentCal = Calendar.getInstance().apply { timeInMillis = startMs }
             var week = 0
-            var currentCal = startCal.clone() as Calendar
-            while (currentCal.timeInMillis <= endCal.timeInMillis && week < 6) {
-                Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+            while (currentCal.timeInMillis <= endMs && week < 6) {
+                Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                     for (dow in 0 until 7) {
-                        val millis = currentCal.timeInMillis
-                        val value = dailyMap[millis] ?: 0
-                        val intensity = if (maxVal > 0) (value.toFloat() / maxVal) else 0f
+                        val dayKey = Repository.getDayRange(currentCal.timeInMillis).first
+                        val isTargetMonth = (currentCal.get(Calendar.YEAR) == year && currentCal.get(Calendar.MONTH) + 1 == month)
+                        val value = if (isTargetMonth) (dailyMap[dayKey] ?: 0) else 0
+                        val intensity = if (maxVal > 0) value.toFloat() / maxVal else 0f
                         val color = when {
-                            value == 0 -> MaterialTheme.colorScheme.surfaceVariant
-                            intensity < 0.25f -> Accent.copy(alpha = 0.2f)
-                            intensity < 0.5f -> Accent.copy(alpha = 0.4f)
-                            intensity < 0.75f -> Accent.copy(alpha = 0.6f)
-                            else -> Accent.copy(alpha = 0.85f)
+                            !isTargetMonth -> MaterialTheme.colorScheme.surface.copy(alpha = 0.25f)
+                            value == 0 -> MaterialTheme.colorScheme.surface
+                            intensity < 0.25f -> Accent.copy(alpha = 0.25f)
+                            intensity < 0.5f -> Accent.copy(alpha = 0.45f)
+                            intensity < 0.75f -> Accent.copy(alpha = 0.65f)
+                            else -> Accent.copy(alpha = 0.9f)
                         }
                         Box(
                             modifier = Modifier
@@ -174,13 +208,15 @@ internal fun HeatmapCalendar(monthlyDailyStats: List<DailyStat>) {
                                 .background(color),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = currentCal.get(Calendar.DAY_OF_MONTH).toString(),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (value > 0) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                            )
+                            if (isTargetMonth) {
+                                Text(
+                                    text = currentCal.get(Calendar.DAY_OF_MONTH).toString(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (value > 0) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                                )
+                            }
                         }
-                        currentCal.add(Calendar.DAY_OF_WEEK, 1)
+                        currentCal.add(Calendar.DAY_OF_MONTH, 1)
                     }
                 }
                 week++
@@ -188,12 +224,11 @@ internal fun HeatmapCalendar(monthlyDailyStats: List<DailyStat>) {
 
             Spacer(modifier = Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
-                Text(text = "적음", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Box(Modifier.size(12.dp).clip(RoundedCornerShape(2.dp)).background(Accent.copy(alpha = 0.2f)))
-                Box(Modifier.size(12.dp).clip(RoundedCornerShape(2.dp)).background(Accent.copy(alpha = 0.4f)))
-                Box(Modifier.size(12.dp).clip(RoundedCornerShape(2.dp)).background(Accent.copy(alpha = 0.6f)))
-                Box(Modifier.size(12.dp).clip(RoundedCornerShape(2.dp)).background(Accent.copy(alpha = 0.85f)))
-                Text(text = "많음", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("적음 ", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                listOf(0.25f, 0.45f, 0.65f, 0.9f).forEach { a ->
+                    Box(Modifier.padding(horizontal = 1.dp).size(12.dp).clip(RoundedCornerShape(2.dp)).background(Accent.copy(alpha = a)))
+                }
+                Text(" 많음", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }

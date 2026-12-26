@@ -27,6 +27,9 @@ interface EntryDao {
     @Query("SELECT COUNT(*) FROM entries WHERE syncId IN (:keys)")
     suspend fun existing(keys: List<String>): Int
 
+    @Query("SELECT id, syncId FROM entries WHERE syncId IN (:keys)")
+    suspend fun existingSyncIds(keys: List<String>): List<EntryIdSyncPair>
+
     @Insert
     suspend fun insert(entry: Entry): Long
 
@@ -36,8 +39,16 @@ interface EntryDao {
     @Delete
     suspend fun delete(entry: Entry)
 
-    @Query("SELECT * FROM entries WHERE date = :date ORDER BY id ASC")
+    @Query("SELECT * FROM entries WHERE date = :date ORDER BY CASE WHEN startTime > 0 THEN startTime ELSE date END ASC, id ASC")
     fun getEntriesByDate(date: Long): Flow<List<Entry>>
+
+    @Query("""
+        SELECT * FROM entries
+        WHERE (date >= :dayStart AND date <= :dayEnd)
+           OR (startTime > 0 AND endTime > startTime AND startTime < :dayEnd AND endTime > :dayStart)
+        ORDER BY CASE WHEN startTime > 0 THEN startTime ELSE date END ASC, id ASC
+    """)
+    fun getEntriesWithSpillover(dayStart: Long, dayEnd: Long): Flow<List<Entry>>
 
     @Query("SELECT * FROM entries WHERE date >= :start AND date <= :end")
     fun getEntriesBetween(start: Long, end: Long): Flow<List<Entry>>
@@ -45,23 +56,44 @@ interface EntryDao {
     @Query("SELECT * FROM entries WHERE date >= :start AND date <= :end")
     suspend fun getEntriesBetweenOnce(start: Long, end: Long): List<Entry>
 
+    // Preserved signature for tests/date-index.mjs SQLite EXPLAIN QUERY PLAN check
     @Query("SELECT category, SUM(minutes) as totalMinutes, SUM(count) as totalCount FROM entries WHERE date >= :start AND date <= :end GROUP BY category")
     fun getStatsInRange(start: Long, end: Long): Flow<List<CategoryStat>>
 
-    @Query("SELECT date, SUM(minutes) as totalMinutes, SUM(count) as totalCount FROM entries WHERE date >= :start AND date <= :end GROUP BY date ORDER BY date ASC")
+    @Query("""
+        SELECT category,
+               SUM(CASE WHEN durationSeconds > 0 THEN durationSeconds ELSE minutes * 60 END) AS totalSeconds,
+               (SUM(CASE WHEN durationSeconds > 0 THEN durationSeconds ELSE minutes * 60 END) / 60) AS totalMinutes,
+               SUM(count) AS totalCount
+        FROM entries
+        WHERE date >= :start AND date <= :end
+        GROUP BY category
+    """)
+    fun getDurationStatsInRange(start: Long, end: Long): Flow<List<CategoryDurationStat>>
+
+    @Query("""
+        SELECT date,
+               SUM(CASE WHEN durationSeconds > 0 THEN durationSeconds ELSE minutes * 60 END) AS totalSeconds,
+               (SUM(CASE WHEN durationSeconds > 0 THEN durationSeconds ELSE minutes * 60 END) / 60) AS totalMinutes,
+               SUM(count) AS totalCount
+        FROM entries
+        WHERE date >= :start AND date <= :end
+        GROUP BY date
+        ORDER BY date ASC
+    """)
     fun getDailyStatsInRange(start: Long, end: Long): Flow<List<DailyStat>>
 
-    // DB 변경 시 자동 갱신되는 Flow 기반 일별×카테고리 집계 쿼리
     @Query("""
         SELECT date, category,
-               SUM(minutes) AS totalMinutes,
-               SUM(count)   AS totalCount
+               SUM(CASE WHEN durationSeconds > 0 THEN durationSeconds ELSE minutes * 60 END) AS totalSeconds,
+               (SUM(CASE WHEN durationSeconds > 0 THEN durationSeconds ELSE minutes * 60 END) / 60) AS totalMinutes,
+               SUM(count) AS totalCount
         FROM entries
         WHERE date >= :start AND date <= :end
         GROUP BY date, category
         ORDER BY date ASC
     """)
-    fun getDailyCategoryStatsInRange(start: Long, end: Long): Flow<List<DailyCategoryStat>>
+    fun getDailyCategoryStatsInRange(start: Long, end: Long): Flow<List<DailyCategoryDurationStat>>
 
     @Query("SELECT SUM(minutes) FROM entries WHERE date >= :start AND date <= :end AND category = :categoryName")
     fun getCategoryTotalInRange(categoryName: String, start: Long, end: Long): Flow<Int?>
@@ -78,19 +110,34 @@ interface EntryDao {
     @Query("SELECT DISTINCT date FROM entries ORDER BY date DESC")
     fun observeDates(): Flow<List<Long>>
 
+    @Query("SELECT DISTINCT date FROM entries ORDER BY date DESC")
+    suspend fun getDistinctDatesOnce(): List<Long>
+
     @Query("SELECT * FROM entries WHERE latitude IS NOT NULL AND longitude IS NOT NULL ORDER BY CASE WHEN startTime > 0 THEN startTime ELSE date END DESC, id DESC")
     fun getGpsEntries(): Flow<List<Entry>>
 
     @Query("""
         SELECT CAST(strftime('%H', datetime((CASE WHEN startTime > 0 THEN startTime ELSE date END) / 1000, 'unixepoch', 'localtime')) AS INTEGER) as hour,
-               SUM(minutes) as totalMinutes
+               SUM(CASE WHEN durationSeconds > 0 THEN durationSeconds ELSE minutes * 60 END) as totalSeconds,
+               (SUM(CASE WHEN durationSeconds > 0 THEN durationSeconds ELSE minutes * 60 END) / 60) as totalMinutes
         FROM entries
-        WHERE date >= :start AND date <= :end AND minutes > 0
+        WHERE date >= :start AND date <= :end AND (durationSeconds > 0 OR minutes > 0)
         GROUP BY hour
         ORDER BY hour ASC
     """)
     fun getHourlyStatsInRange(start: Long, end: Long): Flow<List<HourStat>>
+
+    @Query("UPDATE entries SET goalId = NULL WHERE goalId = :goalId")
+    suspend fun clearGoalId(goalId: Long)
+
+    @Query("UPDATE entries SET planItemId = NULL WHERE planItemId = :planItemId")
+    suspend fun clearPlanItemId(planItemId: Long)
 }
+
+data class EntryIdSyncPair(
+    val id: Long,
+    val syncId: String
+)
 
 data class CategoryStat(
     val category: String,
@@ -98,13 +145,22 @@ data class CategoryStat(
     val totalCount: Int
 )
 
+data class CategoryDurationStat(
+    val category: String,
+    val totalSeconds: Int,
+    val totalMinutes: Int,
+    val totalCount: Int
+)
+
 data class DailyStat(
     val date: Long,
+    val totalSeconds: Int,
     val totalMinutes: Int,
     val totalCount: Int
 )
 
 data class HourStat(
     val hour: Int,
+    val totalSeconds: Int,
     val totalMinutes: Int
 )

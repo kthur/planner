@@ -9,11 +9,25 @@ internal object CsvExport {
 
     fun write(entries: List<Entry>, output: Appendable) {
         val format = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT)
-        output.appendLine("date,category,minutes,count,entryType,note,startTime,endTime,latitude,longitude,locationName")
+        output.appendLine("date,category,minutes,durationSeconds,count,entryType,note,startTime,endTime,latitude,longitude,locationName")
         for (e in entries) {
-            output.appendLine(listOf(format.format(Date(e.date)), quote(e.category), e.minutes,
-                e.count, quote(e.entryType), quote(e.note), e.startTime, e.endTime,
-                e.latitude ?: "", e.longitude ?: "", quote(e.locationName.orEmpty())).joinToString(","))
+            val seconds = e.effectiveDurationSeconds
+            output.appendLine(
+                listOf(
+                    format.format(Date(e.date)),
+                    quote(e.category),
+                    e.minutes,
+                    seconds,
+                    e.count,
+                    quote(e.entryType),
+                    quote(e.note),
+                    e.startTime,
+                    e.endTime,
+                    e.latitude ?: "",
+                    e.longitude ?: "",
+                    quote(e.locationName.orEmpty())
+                ).joinToString(",")
+            )
         }
     }
 }

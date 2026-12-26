@@ -2,11 +2,12 @@ package com.planner.tracker.ui.components
 
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import coil.compose.AsyncImage
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,21 +23,21 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddAPhoto
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.AddAPhoto
 import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -56,11 +57,18 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import coil.compose.AsyncImage
 import com.planner.tracker.data.CategoryEntity
 import com.planner.tracker.data.Entry
+import com.planner.tracker.data.Goal
+import com.planner.tracker.domain.TimeUtils
 import com.planner.tracker.ui.theme.Accent
 import com.planner.tracker.util.LocationHelper
 import kotlinx.coroutines.launch
+import java.io.File
+import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -71,23 +79,39 @@ import java.util.Locale
 fun EntryEditDialog(
     entry: Entry,
     categories: List<CategoryEntity>,
+    goals: List<Goal> = emptyList(),
     onDismiss: () -> Unit,
     onConfirm: (Entry) -> Unit
 ) {
     var editCat by remember(entry) { mutableStateOf(entry.category) }
     var editNote by remember(entry) { mutableStateOf(entry.note) }
-    val isEvent = entry.entryType == "EVENT"
-    val isCount = entry.entryType == "COUNT" || entry.count > 0
-    val hasStartEndRange = entry.startTime > 0 && entry.endTime > 0
-    var editCount by remember(entry) { mutableIntStateOf(if (entry.count > 0) entry.count else 1) }
-    var editHours by remember(entry) { mutableStateOf(if (entry.minutes / 60 > 0) (entry.minutes / 60).toString() else "") }
-    var editMinsOnly by remember(entry) { mutableStateOf((entry.minutes % 60).toString()) }
+    var editGoalId by remember(entry) { mutableStateOf(entry.goalId) }
 
-    var editStartTime by remember(entry) { mutableLongStateOf(if (entry.startTime > 0) entry.startTime else System.currentTimeMillis()) }
-    var editEndTime by remember(entry) { mutableLongStateOf(if (entry.endTime > 0) entry.endTime else System.currentTimeMillis()) }
+    val isEvent = entry.entryType == "EVENT"
+    val isCount = entry.entryType == "COUNT" || (entry.entryType != "EVENT" && entry.count > 0 && entry.effectiveDurationSeconds == 0)
+    val hasStartEndRange = entry.startTime > 0 && entry.endTime > 0
+    val origSec = entry.effectiveDurationSeconds
+
+    var editCount by remember(entry) { mutableIntStateOf(if (entry.count > 0) entry.count else 1) }
+    var editHours by remember(entry) { mutableStateOf(if (origSec / 3600 > 0) (origSec / 3600).toString() else "") }
+    var editMinsOnly by remember(entry) { mutableStateOf(((origSec % 3600) / 60).toString()) }
+    var durationTouched by remember(entry) { mutableStateOf(false) }
+
+    var editStartTime by remember(entry) { mutableLongStateOf(if (entry.startTime > 0) entry.startTime else entry.date) }
+    var editEndTime by remember(entry) { mutableLongStateOf(if (entry.endTime > 0) entry.endTime else entry.date) }
+    var rangeTouched by remember(entry) { mutableStateOf(false) }
     var showEditStartTimePicker by remember { mutableStateOf(false) }
     var showEditEndTimePicker by remember { mutableStateOf(false) }
     val cal = remember { Calendar.getInstance() }
+
+    val rangeResult = remember(editStartTime, editEndTime, hasStartEndRange) {
+        if (hasStartEndRange) TimeUtils.resolveRange(editStartTime, editEndTime) else null
+    }
+    val canSave = when {
+        isEvent || isCount -> true
+        hasStartEndRange && rangeTouched -> rangeResult?.isValid == true
+        else -> true
+    }
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -110,21 +134,19 @@ fun EntryEditDialog(
                 if (res != null) {
                     editLatitude = res.latitude
                     editLongitude = res.longitude
-                    editLocationName = res.locationName ?: String.format("%.4f, %.4f", res.latitude, res.longitude)
+                    editLocationName = res.locationName ?: String.format(Locale.US, "%.4f, %.4f", res.latitude, res.longitude)
                 }
                 isFetchingEditLoc = false
             }
         }
     }
 
-    val cameraLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.TakePicture()
-    ) { success: Boolean ->
+    val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
         if (success && tempPhotoPath.isNotEmpty()) {
-            val tempFile = java.io.File(tempPhotoPath)
+            val tempFile = File(tempPhotoPath)
             if (tempFile.exists()) {
-                val photosDir = java.io.File(context.filesDir, "photos")
-                val finalFile = java.io.File(photosDir, "photo_${System.currentTimeMillis()}.jpg")
+                val photosDir = File(context.filesDir, "photos")
+                val finalFile = File(photosDir, "photo_${System.currentTimeMillis()}.jpg")
                 if (tempFile.renameTo(finalFile)) {
                     editPhotoUri = finalFile.name
                     newPhotosCreated.add(finalFile.name)
@@ -133,30 +155,24 @@ fun EntryEditDialog(
         }
     }
 
-    val galleryLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri: Uri? ->
+    val galleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
         if (uri != null) {
-            val photosDir = java.io.File(context.filesDir, "photos")
-            if (!photosDir.exists()) photosDir.mkdirs()
-            val finalFile = java.io.File(photosDir, "photo_${System.currentTimeMillis()}.jpg")
+            val photosDir = File(context.filesDir, "photos").apply { if (!exists()) mkdirs() }
+            val finalFile = File(photosDir, "photo_${System.currentTimeMillis()}.jpg")
             try {
-                context.contentResolver.openInputStream(uri)?.use { inputStream ->
-                    java.io.FileOutputStream(finalFile).use { outputStream ->
-                        inputStream.copyTo(outputStream)
-                    }
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    FileOutputStream(finalFile).use { output -> input.copyTo(output) }
                 }
                 editPhotoUri = finalFile.name
                 newPhotosCreated.add(finalFile.name)
-            } catch (e: Exception) {
-                // Ignore
+            } catch (_: Exception) {
             }
         }
     }
 
     val dismissAction = {
         newPhotosCreated.forEach { filename ->
-            val file = java.io.File(java.io.File(context.filesDir, "photos"), filename)
+            val file = File(File(context.filesDir, "photos"), filename)
             if (file.exists()) file.delete()
         }
         onDismiss()
@@ -166,16 +182,14 @@ fun EntryEditDialog(
         PhotoActionDialog(
             onDismiss = { showPhotoDialog = false },
             onTakePhoto = {
-                val photosDir = java.io.File(context.filesDir, "photos")
-                if (!photosDir.exists()) photosDir.mkdirs()
-                val tempFile = java.io.File(photosDir, "temp_${System.currentTimeMillis()}.jpg")
+                val photosDir = File(context.filesDir, "photos").apply { if (!exists()) mkdirs() }
+                val tempFile = File(photosDir, "temp_${System.currentTimeMillis()}.jpg")
                 tempPhotoPath = tempFile.absolutePath
-                val authority = "${context.packageName}.fileprovider"
-                val providerUri = androidx.core.content.FileProvider.getUriForFile(context, authority, tempFile)
-                cameraLauncher.launch(providerUri)
+                val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", tempFile)
+                cameraLauncher.launch(uri)
             },
             onPickPhoto = {
-                galleryLauncher.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                galleryLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
             }
         )
     }
@@ -192,6 +206,7 @@ fun EntryEditDialog(
                 cal.set(Calendar.SECOND, 0)
                 cal.set(Calendar.MILLISECOND, 0)
                 editStartTime = cal.timeInMillis
+                rangeTouched = true
                 showEditStartTimePicker = false
             },
             onDismiss = { showEditStartTimePicker = false }
@@ -204,12 +219,13 @@ fun EntryEditDialog(
             currentHour = now.get(Calendar.HOUR_OF_DAY),
             currentMinute = now.get(Calendar.MINUTE),
             onTimeSelected = { h, m ->
-                cal.timeInMillis = editEndTime
+                cal.timeInMillis = editStartTime
                 cal.set(Calendar.HOUR_OF_DAY, h)
                 cal.set(Calendar.MINUTE, m)
                 cal.set(Calendar.SECOND, 0)
                 cal.set(Calendar.MILLISECOND, 0)
                 editEndTime = cal.timeInMillis
+                rangeTouched = true
                 showEditEndTimePicker = false
             },
             onDismiss = { showEditEndTimePicker = false }
@@ -217,95 +233,108 @@ fun EntryEditDialog(
     }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = dismissAction,
         title = { Text("항목 수정") },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                Text(
-                    text = "카테고리 변경",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+                Text("카테고리 변경", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Spacer(modifier = Modifier.height(6.dp))
                 CategorySelector(categories = categories, selected = editCat, onSelect = { editCat = it })
-                Spacer(modifier = Modifier.height(8.dp))
 
+                if (goals.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text("연결된 목표", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FilterChip(
+                            selected = editGoalId == null,
+                            onClick = { editGoalId = null },
+                            label = { Text("없음") }
+                        )
+                        goals.forEach { g ->
+                            FilterChip(
+                                selected = editGoalId == g.id,
+                                onClick = { editGoalId = g.id },
+                                label = { Text(g.displayTitle.ifBlank { g.category }) }
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
                 val timeFormat = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
                 if (isEvent) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                        horizontalArrangement = Arrangement.Center
                     ) {
-                        OutlinedButton(
-                            onClick = { showEditStartTimePicker = true },
-                            modifier = Modifier.width(180.dp)
-                        ) {
+                        OutlinedButton(onClick = { showEditStartTimePicker = true }, modifier = Modifier.width(180.dp)) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("발생 시간", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Spacer(modifier = Modifier.height(2.dp))
+                                Text("발생 시간", style = MaterialTheme.typography.bodySmall)
                                 Text(timeFormat.format(Date(editStartTime)), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Accent)
                             }
                         }
                     }
                 } else if (isCount) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         IconButton(onClick = { if (editCount > 1) editCount-- }) {
                             Icon(Icons.Default.Remove, contentDescription = "횟수 감소", tint = Accent)
                         }
-                        Text(
-                            text = "${editCount}회",
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = Accent,
-                            modifier = Modifier.padding(horizontal = 16.dp)
-                        )
+                        Text("${editCount}회", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Accent, modifier = Modifier.padding(horizontal = 16.dp))
                         IconButton(onClick = { editCount++ }) {
                             Icon(Icons.Default.Add, contentDescription = "횟수 증가", tint = Accent)
                         }
                     }
                 } else if (hasStartEndRange) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        OutlinedButton(
-                            onClick = { showEditStartTimePicker = true },
-                            modifier = Modifier.weight(1f)
-                        ) {
+                        OutlinedButton(onClick = { showEditStartTimePicker = true }, modifier = Modifier.weight(1f)) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("시작 시간", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Spacer(modifier = Modifier.height(2.dp))
+                                Text("시작", style = MaterialTheme.typography.bodySmall)
                                 Text(timeFormat.format(Date(editStartTime)), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Accent)
                             }
                         }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        OutlinedButton(
-                            onClick = { showEditEndTimePicker = true },
-                            modifier = Modifier.weight(1f)
-                        ) {
+                        OutlinedButton(onClick = { showEditEndTimePicker = true }, modifier = Modifier.weight(1f)) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("종료 시간", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(if (rangeResult?.crossedMidnight == true) "종료 (+1일)" else "종료", style = MaterialTheme.typography.bodySmall)
                                 Text(timeFormat.format(Date(editEndTime)), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Accent)
                             }
                         }
                     }
+                    if (rangeResult != null) {
+                        if (rangeResult.isValid) {
+                            Text(
+                                text = "총 ${TimeUtils.formatDurationMinutes(rangeResult.durationMinutes)}" +
+                                    if (rangeResult.crossedMidnight) " · 자정 경과 (+1일 적용)" else "",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (rangeResult.crossedMidnight) Color(0xFFFFB74D) else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else if (rangeTouched) {
+                            Text(
+                                text = "시작 시간과 종료 시간이 같습니다.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
                 } else {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         OutlinedTextField(
                             value = editHours,
-                            onValueChange = { editHours = it.filter { c -> c.isDigit() } },
+                            onValueChange = { editHours = it.filter { c -> c.isDigit() }; durationTouched = true },
                             label = { Text("시간") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             modifier = Modifier.weight(1f),
@@ -313,7 +342,7 @@ fun EntryEditDialog(
                         )
                         OutlinedTextField(
                             value = editMinsOnly,
-                            onValueChange = { editMinsOnly = it.filter { c -> c.isDigit() } },
+                            onValueChange = { editMinsOnly = it.filter { c -> c.isDigit() }; durationTouched = true },
                             label = { Text("분") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             modifier = Modifier.weight(1f),
@@ -321,6 +350,7 @@ fun EntryEditDialog(
                         )
                     }
                 }
+
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedTextField(value = editNote, onValueChange = { editNote = it }, label = { Text("메모") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
 
@@ -330,21 +360,20 @@ fun EntryEditDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("위치 정보", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                    Text("위치 정보", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     Row {
                         TextButton(
                             enabled = !isFetchingEditLoc,
                             onClick = {
                                 val perm = android.Manifest.permission.ACCESS_FINE_LOCATION
-                                if (androidx.core.content.ContextCompat.checkSelfPermission(context, perm) ==
-                                    android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                                if (ContextCompat.checkSelfPermission(context, perm) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
                                     scope.launch {
                                         isFetchingEditLoc = true
                                         val res = LocationHelper.getCurrentLocation(context)
                                         if (res != null) {
                                             editLatitude = res.latitude
                                             editLongitude = res.longitude
-                                            editLocationName = res.locationName ?: String.format("%.4f, %.4f", res.latitude, res.longitude)
+                                            editLocationName = res.locationName ?: String.format(Locale.US, "%.4f, %.4f", res.latitude, res.longitude)
                                         }
                                         isFetchingEditLoc = false
                                     }
@@ -359,9 +388,7 @@ fun EntryEditDialog(
                         }
                         if (!editLocationName.isNullOrBlank() || editLatitude != null) {
                             IconButton(onClick = {
-                                editLatitude = null
-                                editLongitude = null
-                                editLocationName = null
+                                editLatitude = null; editLongitude = null; editLocationName = null
                             }) {
                                 Icon(Icons.Default.Close, contentDescription = "위치 삭제")
                             }
@@ -370,7 +397,7 @@ fun EntryEditDialog(
                 }
                 if (!editLocationName.isNullOrBlank() || editLatitude != null) {
                     OutlinedTextField(
-                        value = editLocationName ?: "",
+                        value = editLocationName.orEmpty(),
                         onValueChange = { editLocationName = it },
                         label = { Text("장소 이름") },
                         modifier = Modifier.fillMaxWidth(),
@@ -378,22 +405,20 @@ fun EntryEditDialog(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
-                Text("사진 첨부", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                Spacer(modifier = Modifier.height(10.dp))
+                Text("사진 첨부", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Spacer(modifier = Modifier.height(6.dp))
-
                 if (!editPhotoUri.isNullOrEmpty()) {
                     val photoFile = remember(editPhotoUri) {
-                        java.io.File(java.io.File(context.filesDir, "photos"), editPhotoUri!!)
+                        File(File(context.filesDir, "photos"), editPhotoUri!!)
                     }
                     if (photoFile.exists()) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(160.dp)
+                                .height(150.dp)
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant),
-                            contentAlignment = Alignment.Center
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
                         ) {
                             AsyncImage(
                                 model = photoFile,
@@ -401,32 +426,22 @@ fun EntryEditDialog(
                                 modifier = Modifier.fillMaxSize(),
                                 contentScale = ContentScale.Crop
                             )
-                            androidx.compose.material3.IconButton(
+                            IconButton(
                                 onClick = { editPhotoUri = null },
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
                                     .padding(8.dp)
                                     .background(Color.Black.copy(alpha = 0.5f), CircleShape)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.Delete,
-                                    contentDescription = "사진 삭제",
-                                    tint = Color.White
-                                )
+                                Icon(Icons.Default.Delete, contentDescription = "사진 삭제", tint = Color.White)
                             }
                         }
                     } else {
                         editPhotoUri = null
                     }
                 } else {
-                    OutlinedButton(
-                        onClick = { showPhotoDialog = true },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.AddAPhoto,
-                            contentDescription = "사진 추가"
-                        )
+                    OutlinedButton(onClick = { showPhotoDialog = true }, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Default.AddAPhoto, contentDescription = null)
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("사진 추가")
                     }
@@ -434,55 +449,72 @@ fun EntryEditDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = {
-                val cleanLocName = editLocationName?.trim()?.takeIf { it.isNotEmpty() }
-                when {
-                    isEvent -> onConfirm(
-                        entry.copy(
-                            category = editCat,
-                            note = editNote,
-                            minutes = 0,
-                            startTime = editStartTime,
-                            endTime = 0L,
-                            photoUri = editPhotoUri,
-                            latitude = editLatitude,
-                            longitude = editLongitude,
-                            locationName = cleanLocName
-                        )
-                    )
-                    isCount -> onConfirm(
-                        entry.copy(
-                            category = editCat,
-                            note = editNote,
-                            count = editCount,
-                            photoUri = editPhotoUri,
-                            latitude = editLatitude,
-                            longitude = editLongitude,
-                            locationName = cleanLocName
-                        )
-                    )
-                    else -> {
-                        val mins = if (hasStartEndRange) {
-                            if (editEndTime > editStartTime) ((editEndTime - editStartTime) / 60000).toInt() else entry.minutes
-                        } else {
-                            ((editHours.toIntOrNull() ?: 0) * 60 + (editMinsOnly.toIntOrNull() ?: 0)).coerceAtLeast(1)
-                        }
-                        onConfirm(
+            TextButton(
+                enabled = canSave,
+                onClick = {
+                    val cleanLoc = editLocationName?.trim()?.takeIf { it.isNotEmpty() }
+                    val now = System.currentTimeMillis()
+                    when {
+                        isEvent -> onConfirm(
                             entry.copy(
                                 category = editCat,
                                 note = editNote,
-                                minutes = mins,
-                                startTime = if (hasStartEndRange) editStartTime else 0L,
-                                endTime = if (hasStartEndRange) editEndTime else 0L,
+                                goalId = editGoalId,
+                                minutes = 0,
+                                durationSeconds = 0,
+                                startTime = editStartTime,
+                                endTime = 0L,
                                 photoUri = editPhotoUri,
                                 latitude = editLatitude,
                                 longitude = editLongitude,
-                                locationName = cleanLocName
+                                locationName = cleanLoc,
+                                updatedAt = now
                             )
                         )
+                        isCount -> onConfirm(
+                            entry.copy(
+                                category = editCat,
+                                note = editNote,
+                                goalId = editGoalId,
+                                count = editCount,
+                                photoUri = editPhotoUri,
+                                latitude = editLatitude,
+                                longitude = editLongitude,
+                                locationName = cleanLoc,
+                                updatedAt = now
+                            )
+                        )
+                        else -> {
+                            val (finalStart, finalEnd, finalSec) = if (hasStartEndRange && rangeTouched && rangeResult?.isValid == true) {
+                                Triple(rangeResult.effectiveStartMs, rangeResult.effectiveEndMs, rangeResult.durationMinutes * 60)
+                            } else if (hasStartEndRange && !rangeTouched) {
+                                Triple(entry.startTime, entry.endTime, origSec)
+                            } else if (durationTouched) {
+                                val mins = ((editHours.toIntOrNull() ?: 0) * 60 + (editMinsOnly.toIntOrNull() ?: 0)).coerceAtLeast(1)
+                                Triple(0L, 0L, mins * 60)
+                            } else {
+                                Triple(0L, 0L, origSec)
+                            }
+                            onConfirm(
+                                entry.copy(
+                                    category = editCat,
+                                    note = editNote,
+                                    goalId = editGoalId,
+                                    minutes = finalSec / 60,
+                                    durationSeconds = finalSec,
+                                    startTime = finalStart,
+                                    endTime = finalEnd,
+                                    photoUri = editPhotoUri,
+                                    latitude = editLatitude,
+                                    longitude = editLongitude,
+                                    locationName = cleanLoc,
+                                    updatedAt = now
+                                )
+                            )
+                        }
                     }
                 }
-            }) { Text("저장") }
+            ) { Text("저장") }
         },
         dismissButton = { TextButton(onClick = dismissAction) { Text("취소") } }
     )
