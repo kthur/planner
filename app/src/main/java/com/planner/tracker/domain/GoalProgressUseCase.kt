@@ -2,11 +2,12 @@ package com.planner.tracker.domain
 
 import com.planner.tracker.data.Entry
 import com.planner.tracker.data.Goal
-import com.planner.tracker.data.Repository
+import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
+import java.time.temporal.TemporalAdjusters
 import kotlin.math.ceil
 
 enum class PaceStatus {
@@ -36,26 +37,51 @@ data class GoalProgress(
 )
 
 class GoalProgressUseCase {
+    private fun dayRange(ms: Long, zone: ZoneId): Pair<Long, Long> {
+        val localDate = Instant.ofEpochMilli(ms).atZone(zone).toLocalDate()
+        val start = localDate.atStartOfDay(zone).toInstant().toEpochMilli()
+        val end = localDate.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli() - 1L
+        return start to maxOf(start, end)
+    }
+
+    private fun weekRange(ms: Long, zone: ZoneId): Pair<Long, Long> {
+        val localDate = Instant.ofEpochMilli(ms).atZone(zone).toLocalDate()
+        val monday = localDate.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+        val start = monday.atStartOfDay(zone).toInstant().toEpochMilli()
+        val end = monday.plusDays(7).atStartOfDay(zone).toInstant().toEpochMilli() - 1L
+        return start to maxOf(start, end)
+    }
+
+    private fun monthRange(year: Int, month: Int, zone: ZoneId): Pair<Long, Long> {
+        val safeMonth = month.coerceIn(1, 12)
+        val firstDay = LocalDate.of(year, safeMonth, 1)
+        val start = firstDay.atStartOfDay(zone).toInstant().toEpochMilli()
+        val end = firstDay.plusMonths(1).atStartOfDay(zone).toInstant().toEpochMilli() - 1L
+        return start to maxOf(start, end)
+    }
+
     fun resolveRange(
         goal: Goal,
         referenceDateMs: Long,
         currentYear: Int,
-        currentMonth: Int
+        currentMonth: Int,
+        zone: ZoneId = ZoneId.systemDefault()
     ): Pair<Long, Long> {
         return when (goal.periodType) {
-            "DAILY" -> Repository.getDayRange(referenceDateMs)
-            "WEEKLY" -> Repository.getWeekRange(referenceDateMs)
+            "DAILY" -> dayRange(referenceDateMs, zone)
+            "WEEKLY" -> weekRange(referenceDateMs, zone)
             "CUSTOM" -> {
                 if (goal.startDate > 0L && goal.endDate >= goal.startDate) {
                     goal.startDate to goal.endDate
                 } else if (goal.deadline > 0L) {
-                    val start = if (goal.createdAt > 0L) goal.createdAt else Repository.getMonthRange(currentYear, currentMonth).first
-                    start to Repository.getDayRange(goal.deadline).second
+                    val start = if (goal.createdAt > 0L) goal.createdAt else monthRange(currentYear, currentMonth, zone).first
+                    val end = dayRange(goal.deadline, zone).second
+                    start to maxOf(start, end)
                 } else {
-                    Repository.getMonthRange(currentYear, currentMonth)
+                    monthRange(currentYear, currentMonth, zone)
                 }
             }
-            else -> Repository.getMonthRange(currentYear, currentMonth)
+            else -> monthRange(currentYear, currentMonth, zone)
         }
     }
 
@@ -67,7 +93,7 @@ class GoalProgressUseCase {
         currentMonth: Int,
         zone: ZoneId = ZoneId.systemDefault()
     ): GoalProgress {
-        val (rangeStart, rangeEnd) = resolveRange(goal, referenceDateMs, currentYear, currentMonth)
+        val (rangeStart, rangeEnd) = resolveRange(goal, referenceDateMs, currentYear, currentMonth, zone)
         val matched = entries.filter { entry ->
             val inRange = entry.date in rangeStart..rangeEnd
             val matchesGoal = if (entry.goalId != null) {
@@ -78,26 +104,36 @@ class GoalProgressUseCase {
             inRange && matchesGoal
         }
 
-        val currentSeconds = matched.sumOf { it.effectiveDurationSeconds }
-        val currentMinutes = currentSeconds / 60
-        val currentCount = matched.sumOf { it.count }
+        val currentSecondsLong = matched.sumOf { it.effectiveDurationSeconds.coerceAtLeast(0).toLong() }
+        val currentSeconds = currentSecondsLong.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        val currentMinutes = (currentSecondsLong / 60L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        val currentCountLong = matched.sumOf { it.count.coerceAtLeast(0).toLong() }
+        val currentCount = currentCountLong.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
 
+        val safeTargetMinutes = goal.targetMinutes.coerceAtLeast(0)
+        val safeTargetCount = goal.targetCount.coerceAtLeast(0)
         val targetType = goal.effectiveTargetType
-        val targetSeconds = (goal.targetMinutes * 60).coerceAtLeast(0)
-        val timeRatio = if (goal.targetMinutes > 0) (currentSeconds.toFloat() / targetSeconds).coerceAtLeast(0f) else 0f
-        val countRatio = if (goal.targetCount > 0) (currentCount.toFloat() / goal.targetCount).coerceAtLeast(0f) else 0f
+        val targetSecondsLong = safeTargetMinutes.toLong() * 60L
+        val timeRatio = if (safeTargetMinutes > 0) (currentSecondsLong.toDouble() / targetSecondsLong.toDouble()).toFloat().coerceAtLeast(0f) else 0f
+        val countRatio = if (safeTargetCount > 0) (currentCountLong.toDouble() / safeTargetCount.toDouble()).toFloat().coerceAtLeast(0f) else 0f
 
         val progressRatio = when (targetType) {
-            "BOTH" -> minOf(timeRatio, countRatio)
+            "BOTH" -> when {
+                safeTargetMinutes > 0 && safeTargetCount > 0 -> minOf(timeRatio, countRatio)
+                safeTargetMinutes > 0 -> timeRatio
+                safeTargetCount > 0 -> countRatio
+                else -> 0f
+            }
             "COUNT" -> countRatio
             else -> timeRatio
         }.coerceAtLeast(0f)
 
         val isAchieved = when (targetType) {
-            "BOTH" -> (goal.targetMinutes <= 0 || currentSeconds >= targetSeconds) &&
-                (goal.targetCount <= 0 || currentCount >= goal.targetCount)
-            "COUNT" -> goal.targetCount > 0 && currentCount >= goal.targetCount
-            else -> goal.targetMinutes > 0 && currentSeconds >= targetSeconds
+            "BOTH" -> (safeTargetMinutes > 0 || safeTargetCount > 0) &&
+                (safeTargetMinutes <= 0 || currentSecondsLong >= targetSecondsLong) &&
+                (safeTargetCount <= 0 || currentCountLong >= safeTargetCount.toLong())
+            "COUNT" -> safeTargetCount > 0 && currentCountLong >= safeTargetCount.toLong()
+            else -> safeTargetMinutes > 0 && currentSecondsLong >= targetSecondsLong
         }
 
         val today = Instant.ofEpochMilli(referenceDateMs).atZone(zone).toLocalDate()
@@ -108,14 +144,15 @@ class GoalProgressUseCase {
         val remainingDays = (ChronoUnit.DAYS.between(today, endLocal) + 1).coerceAtLeast(1)
         val expectedRatio = (elapsedDays.toFloat() / totalDays.toFloat()).coerceIn(0f, 1f)
 
-        val remainMin = ((targetSeconds - currentSeconds).coerceAtLeast(0) + 59) / 60
-        val remainCnt = (goal.targetCount - currentCount).coerceAtLeast(0)
+        val remainSecLong = (targetSecondsLong - currentSecondsLong).coerceAtLeast(0L)
+        val remainMin = ((remainSecLong + 59L) / 60L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        val remainCnt = (safeTargetCount.toLong() - currentCountLong).coerceAtLeast(0L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
         val reqPerDayMin = if (remainMin > 0) ceil(remainMin.toDouble() / remainingDays.toDouble()).toInt() else 0
         val reqPerDayCnt = if (remainCnt > 0) ceil(remainCnt.toDouble() / remainingDays.toDouble()).toInt() else 0
 
         val (paceStatus, paceMessage) = when {
             goal.effectiveCompleted || isAchieved -> PaceStatus.COMPLETED to "달성 완료 🎉"
-            goal.targetMinutes == 0 && goal.targetCount == 0 -> PaceStatus.NOT_STARTED to "목표치 미설정"
+            safeTargetMinutes == 0 && safeTargetCount == 0 -> PaceStatus.NOT_STARTED to "목표치 미설정"
             goal.periodType == "DAILY" -> {
                 val msg = buildString {
                     if (targetType != "COUNT" && remainMin > 0) append("오늘 ${TimeUtils.formatDurationMinutes(remainMin)} 남음")
@@ -125,7 +162,7 @@ class GoalProgressUseCase {
                 val st = if (progressRatio > 0f) PaceStatus.BEHIND else PaceStatus.NOT_STARTED
                 st to msg.ifEmpty { "오늘 미달성" }
             }
-            currentSeconds == 0 && currentCount == 0 -> {
+            currentSecondsLong == 0L && currentCountLong == 0L -> {
                 val need = when (targetType) {
                     "COUNT" -> "하루 ${reqPerDayCnt}회 필요"
                     "BOTH" -> "하루 ${reqPerDayMin}분·${reqPerDayCnt}회 필요"
@@ -134,14 +171,28 @@ class GoalProgressUseCase {
                 PaceStatus.NOT_STARTED to "시작 전 · $need"
             }
             progressRatio >= expectedRatio -> {
-                val diffMsg = if (targetType == "COUNT") {
-                    val expectedCnt = (goal.targetCount * expectedRatio).toInt()
-                    val ahead = (currentCount - expectedCnt).coerceAtLeast(0)
-                    if (ahead > 0) "순조 +${ahead}회" else "순조롭게 진행 중"
-                } else {
-                    val expectedMin = (goal.targetMinutes * expectedRatio).toInt()
-                    val ahead = (currentMinutes - expectedMin).coerceAtLeast(0)
-                    if (ahead > 0) "순조 +${ahead}분" else "순조롭게 진행 중"
+                val diffMsg = when (targetType) {
+                    "COUNT" -> {
+                        val expectedCnt = (safeTargetCount * expectedRatio).toInt()
+                        val ahead = (currentCount - expectedCnt).coerceAtLeast(0)
+                        if (ahead > 0) "순조 +${ahead}회" else "순조롭게 진행 중"
+                    }
+                    "BOTH" -> {
+                        val expectedMin = (safeTargetMinutes * expectedRatio).toInt()
+                        val expectedCnt = (safeTargetCount * expectedRatio).toInt()
+                        val aheadMin = (currentMinutes - expectedMin).coerceAtLeast(0)
+                        val aheadCnt = (currentCount - expectedCnt).coerceAtLeast(0)
+                        val parts = buildList {
+                            if (safeTargetMinutes > 0 && aheadMin > 0) add("+${aheadMin}분")
+                            if (safeTargetCount > 0 && aheadCnt > 0) add("+${aheadCnt}회")
+                        }
+                        if (parts.isNotEmpty()) "순조 ${parts.joinToString("·")}" else "순조롭게 진행 중"
+                    }
+                    else -> {
+                        val expectedMin = (safeTargetMinutes * expectedRatio).toInt()
+                        val ahead = (currentMinutes - expectedMin).coerceAtLeast(0)
+                        if (ahead > 0) "순조 +${ahead}분" else "순조롭게 진행 중"
+                    }
                 }
                 PaceStatus.ON_TRACK to diffMsg
             }
@@ -159,9 +210,9 @@ class GoalProgressUseCase {
             goalId = goal.id,
             currentSeconds = currentSeconds,
             currentMinutes = currentMinutes,
-            targetMinutes = goal.targetMinutes,
+            targetMinutes = safeTargetMinutes,
             currentCount = currentCount,
-            targetCount = goal.targetCount,
+            targetCount = safeTargetCount,
             timeRatio = timeRatio,
             countRatio = countRatio,
             progressRatio = progressRatio,
@@ -180,10 +231,11 @@ class GoalProgressUseCase {
         entries: List<Entry>,
         referenceDateMs: Long,
         currentYear: Int,
-        currentMonth: Int
+        currentMonth: Int,
+        zone: ZoneId = ZoneId.systemDefault()
     ): Map<Long, GoalProgress> {
         return goals.associate { goal ->
-            goal.id to calculateProgress(goal, entries, referenceDateMs, currentYear, currentMonth)
+            goal.id to calculateProgress(goal, entries, referenceDateMs, currentYear, currentMonth, zone)
         }
     }
 
@@ -191,24 +243,26 @@ class GoalProgressUseCase {
         periodType: String,
         referenceDateMs: Long,
         yearMonth: String,
-        deadlineMs: Long = 0L
+        deadlineMs: Long = 0L,
+        zone: ZoneId = ZoneId.systemDefault()
     ): Pair<Long, Long> {
         return when (periodType) {
-            "DAILY" -> Repository.getDayRange(referenceDateMs)
-            "WEEKLY" -> Repository.getWeekRange(referenceDateMs)
+            "DAILY" -> dayRange(referenceDateMs, zone)
+            "WEEKLY" -> weekRange(referenceDateMs, zone)
             "CUSTOM" -> {
                 val (s, e) = if (deadlineMs > 0L) {
-                    Repository.getDayRange(referenceDateMs).first to Repository.getDayRange(deadlineMs).second
+                    dayRange(referenceDateMs, zone).first to dayRange(deadlineMs, zone).second
                 } else {
-                    Repository.getDayRange(referenceDateMs)
+                    dayRange(referenceDateMs, zone)
                 }
                 s to maxOf(s, e)
             }
             else -> {
                 val parts = yearMonth.split("-")
-                val y = parts.getOrNull(0)?.toIntOrNull() ?: java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
-                val m = parts.getOrNull(1)?.toIntOrNull() ?: (java.util.Calendar.getInstance().get(java.util.Calendar.MONTH) + 1)
-                Repository.getMonthRange(y, m)
+                val fallback = Instant.ofEpochMilli(referenceDateMs).atZone(zone).toLocalDate()
+                val y = parts.getOrNull(0)?.toIntOrNull() ?: fallback.year
+                val m = parts.getOrNull(1)?.toIntOrNull()?.takeIf { it in 1..12 } ?: fallback.monthValue
+                monthRange(y, m, zone)
             }
         }
     }
@@ -225,20 +279,28 @@ class GoalProgressUseCase {
         referenceDateMs: Long,
         autoComplete: Boolean = true,
         customStartDate: Long = 0L,
-        customEndDate: Long = 0L
+        customEndDate: Long = 0L,
+        zone: ZoneId = ZoneId.systemDefault()
     ): Goal {
+        val safeMinutes = targetMinutes.coerceAtLeast(0)
+        val safeCount = targetCount.coerceAtLeast(0)
         val targetType = when {
-            targetMinutes > 0 && targetCount > 0 -> "BOTH"
-            targetCount > 0 && targetMinutes == 0 -> "COUNT"
+            safeMinutes > 0 && safeCount > 0 -> "BOTH"
+            safeCount > 0 && safeMinutes == 0 -> "COUNT"
             else -> "DURATION"
         }
         val (startDate, endDate) = if (periodType == "CUSTOM" && customStartDate > 0L && customEndDate >= customStartDate) {
-            Repository.getDayRange(customStartDate).first to Repository.getDayRange(customEndDate).second
+            dayRange(customStartDate, zone).first to dayRange(customEndDate, zone).second
         } else {
-            defaultStartEndFor(periodType, referenceDateMs, yearMonth, deadline)
+            defaultStartEndFor(periodType, referenceDateMs, yearMonth, deadline, zone)
         }
         val periodKey = if (periodType == "MONTHLY") yearMonth else TimeUtils.periodKeyFor(periodType, startDate)
         val cleanTitle = title.trim()
+        val targetIncreased = existing != null && (safeMinutes > existing.targetMinutes || safeCount > existing.targetCount)
+        val reopenCompleted = existing != null && existing.effectiveCompleted && targetIncreased
+        val nextStatus = if (reopenCompleted) "ACTIVE" else (existing?.status ?: "ACTIVE")
+        val nextCompleted = if (reopenCompleted) false else (existing?.isCompleted ?: false)
+        val nextCompletedAt = if (reopenCompleted) null else existing?.completedAt
         return (existing ?: Goal(yearMonth = yearMonth, category = category, createdAt = System.currentTimeMillis())).copy(
             yearMonth = yearMonth,
             category = category,
@@ -249,10 +311,13 @@ class GoalProgressUseCase {
             startDate = startDate,
             endDate = endDate,
             targetType = targetType,
-            targetMinutes = targetMinutes.coerceAtLeast(0),
-            targetCount = targetCount.coerceAtLeast(0),
+            targetMinutes = safeMinutes,
+            targetCount = safeCount,
             deadline = deadline,
-            autoComplete = autoComplete
+            autoComplete = autoComplete,
+            status = nextStatus,
+            isCompleted = nextCompleted,
+            completedAt = nextCompletedAt
         )
     }
 

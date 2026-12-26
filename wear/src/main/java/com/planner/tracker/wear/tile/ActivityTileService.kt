@@ -94,6 +94,7 @@ class ActivityTileService : TileService() {
 
         return TileBuilders.Tile.Builder()
             .setResourcesVersion("2")
+            .setFreshnessIntervalMillis(60 * 60 * 1000L)
             .setTimeline(timeline)
             .build()
     }

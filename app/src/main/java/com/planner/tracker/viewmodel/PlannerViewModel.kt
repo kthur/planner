@@ -1,12 +1,14 @@
 package com.planner.tracker.viewmodel
 
 import android.app.Application
+import android.content.Context
 import android.widget.Toast
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.room.withTransaction
 import com.google.firebase.messaging.FirebaseMessaging
 import com.planner.tracker.PlannerApp
+import com.planner.tracker.PlannerFirebaseMessagingService
 import com.planner.tracker.data.ActiveTimerState
 import com.planner.tracker.data.CalendarSyncManager
 import com.planner.tracker.data.CategoryDurationStat
@@ -30,6 +32,7 @@ import com.planner.tracker.domain.TimeUtils
 import com.planner.tracker.util.LocationHelper
 import com.planner.tracker.util.LocationResult
 import com.planner.tracker.workers.InactivityCheckWorker
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
@@ -49,6 +52,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.Calendar
 import java.util.UUID
@@ -1087,11 +1091,25 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
     fun saveFcmTokenIfLoggedIn() {
         val uid = CloudService.auth.currentUser?.uid ?: return
         viewModelScope.launch(Dispatchers.IO) {
+            val prefs = app.getSharedPreferences(PlannerFirebaseMessagingService.PREFS_FCM, Context.MODE_PRIVATE)
+            val pendingToken = prefs.getString(PlannerFirebaseMessagingService.KEY_PENDING_TOKEN, null)
             try {
-                val token = FirebaseMessaging.getInstance().token.await()
-                if (!token.isNullOrBlank()) {
-                    CloudService.saveFcmToken(uid, token)
+                val liveToken = try {
+                    FirebaseMessaging.getInstance().token.await()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
                 }
+                val tokenToSave = liveToken?.takeIf { it.isNotBlank() } ?: pendingToken?.takeIf { it.isNotBlank() }
+                if (!tokenToSave.isNullOrBlank()) {
+                    val res = CloudService.saveFcmToken(uid, tokenToSave)
+                    if (res.isSuccess) {
+                        prefs.edit().remove(PlannerFirebaseMessagingService.KEY_PENDING_TOKEN).apply()
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
             }
         }
@@ -1122,11 +1140,44 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun logoutUser() {
-        CloudService.logout()
+        val uid = CloudService.auth.currentUser?.uid
+        if (uid == null) {
+            CloudService.logout()
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val prefs = app.getSharedPreferences(PlannerFirebaseMessagingService.PREFS_FCM, Context.MODE_PRIVATE)
+                val cached = prefs.getString(PlannerFirebaseMessagingService.KEY_PENDING_TOKEN, null)
+                withTimeoutOrNull(2_000L) {
+                    val token = try {
+                        FirebaseMessaging.getInstance().token.await()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        cached
+                    }
+                    if (!token.isNullOrBlank()) {
+                        CloudService.deleteFcmToken(uid, token)
+                    }
+                }
+                prefs.edit().remove(PlannerFirebaseMessagingService.KEY_PENDING_TOKEN).apply()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            } finally {
+                withContext(Dispatchers.Main) {
+                    CloudService.logout()
+                }
+            }
+        }
     }
 
     fun createGroup(name: String, onResult: (Boolean, String) -> Unit) {
         val user = currentUserState.value ?: return onResult(false, "로그인이 필요합니다.")
+        if (!userProfileState.value?.groupId.isNullOrBlank()) {
+            return onResult(false, "이미 그룹에 참여 중입니다. 기존 그룹에서 먼저 탈퇴해 주세요.")
+        }
         viewModelScope.launch {
             val result = CloudService.createGroup(name, user.uid)
             if (result.isSuccess) onResult(true, result.getOrThrow())
@@ -1136,6 +1187,9 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
 
     fun joinGroup(code: String, onResult: (Boolean, String) -> Unit) {
         val user = currentUserState.value ?: return onResult(false, "로그인이 필요합니다.")
+        if (!userProfileState.value?.groupId.isNullOrBlank()) {
+            return onResult(false, "이미 그룹에 참여 중입니다. 기존 그룹에서 먼저 탈퇴해 주세요.")
+        }
         viewModelScope.launch {
             val result = CloudService.joinGroup(code, user.uid)
             if (result.isSuccess) onResult(true, result.getOrThrow())

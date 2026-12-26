@@ -25,6 +25,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -42,6 +43,7 @@ import androidx.wear.compose.material.Chip
 import androidx.wear.compose.material.ChipDefaults
 import androidx.wear.compose.material.CircularProgressIndicator
 import androidx.wear.compose.material.Icon
+import androidx.wear.compose.material.PositionIndicator
 import androidx.wear.compose.material.Scaffold
 import androidx.wear.compose.material.ScalingLazyColumn
 import androidx.wear.compose.material.Text
@@ -49,6 +51,7 @@ import androidx.wear.compose.material.TimeText
 import androidx.wear.compose.material.Vignette
 import androidx.wear.compose.material.VignettePosition
 import androidx.wear.compose.material.items
+import androidx.wear.compose.material.rememberScalingLazyListState
 import androidx.wear.compose.navigation.SwipeDismissableNavHost
 import androidx.wear.compose.navigation.composable
 import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
@@ -221,6 +224,11 @@ fun MainScreen(viewModel: WearViewModel, onNavigateToSelectCategory: (String) ->
     val isActive = timerStatus == WearViewModel.STATUS_RUNNING || timerStatus == WearViewModel.STATUS_PAUSED
     val isPaused = timerStatus == WearViewModel.STATUS_PAUSED
     val elapsedSeconds = rememberWallClockTickSeconds(timerStatus, accumulatedSeconds, resumedAtEpochMs, targetSec)
+    var confirmCancel by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isActive) {
+        if (!isActive) confirmCancel = false
+    }
 
     Box(modifier = Modifier.fillMaxSize().padding(12.dp), contentAlignment = Alignment.Center) {
         if (isActive) {
@@ -260,27 +268,51 @@ fun MainScreen(viewModel: WearViewModel, onNavigateToSelectCategory: (String) ->
                 Text(timeStr, fontSize = 23.sp, fontWeight = FontWeight.Black, color = Color.White)
 
                 Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Button(
-                        onClick = { if (isPaused) viewModel.resumeTracking() else viewModel.pauseTracking() },
-                        colors = ButtonDefaults.buttonColors(backgroundColor = if (isPaused) Color(0xFF4CAF50) else Color(0xFFFF9800)),
-                        modifier = Modifier.size(34.dp)
-                    ) {
-                        Icon(if (isPaused) Icons.Default.PlayArrow else Icons.Default.Pause, contentDescription = if (isPaused) "재개" else "일시정지", tint = Color.White, modifier = Modifier.size(16.dp))
+                if (confirmCancel) {
+                    Text("측정을 취소할까요?", fontSize = 11.sp, color = Color(0xFFFF8A80), fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(4.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Button(
+                            onClick = { confirmCancel = false },
+                            colors = ButtonDefaults.buttonColors(backgroundColor = Color.DarkGray),
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Text("유지", fontSize = 9.sp, color = Color.White)
+                        }
+                        Button(
+                            onClick = {
+                                confirmCancel = false
+                                viewModel.cancelTracking()
+                            },
+                            colors = ButtonDefaults.buttonColors(backgroundColor = AccentColor),
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Text("취소", fontSize = 9.sp, color = Color.White)
+                        }
                     }
-                    Button(
-                        onClick = { viewModel.stopTracking() },
-                        colors = ButtonDefaults.buttonColors(backgroundColor = AccentColor),
-                        modifier = Modifier.size(34.dp)
-                    ) {
-                        Icon(Icons.Default.Stop, contentDescription = "Stop", tint = Color.White, modifier = Modifier.size(16.dp))
-                    }
-                    Button(
-                        onClick = { viewModel.cancelTracking() },
-                        colors = ButtonDefaults.buttonColors(backgroundColor = Color.DarkGray),
-                        modifier = Modifier.size(34.dp)
-                    ) {
-                        Icon(Icons.Default.Close, contentDescription = "Cancel", tint = Color.White, modifier = Modifier.size(16.dp))
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Button(
+                            onClick = { if (isPaused) viewModel.resumeTracking() else viewModel.pauseTracking() },
+                            colors = ButtonDefaults.buttonColors(backgroundColor = if (isPaused) Color(0xFF4CAF50) else Color(0xFFFF9800)),
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(if (isPaused) Icons.Default.PlayArrow else Icons.Default.Pause, contentDescription = if (isPaused) "재개" else "일시정지", tint = Color.White, modifier = Modifier.size(16.dp))
+                        }
+                        Button(
+                            onClick = { viewModel.stopTracking() },
+                            colors = ButtonDefaults.buttonColors(backgroundColor = AccentColor),
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(Icons.Default.Stop, contentDescription = "Stop", tint = Color.White, modifier = Modifier.size(16.dp))
+                        }
+                        Button(
+                            onClick = { confirmCancel = true },
+                            colors = ButtonDefaults.buttonColors(backgroundColor = Color.DarkGray),
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = "Cancel", tint = Color.White, modifier = Modifier.size(16.dp))
+                        }
                     }
                 }
             }
@@ -324,39 +356,44 @@ fun CategorySelectScreen(
         if (timerOnly) allCategories.filter { it.entryType == "DURATION" || it.entryType == "BOTH" }
         else allCategories
     }
-    ScalingLazyColumn(
-        modifier = Modifier.fillMaxSize().background(NavyBackground),
-        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        item {
-            Text("카테고리 선택", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.LightGray, modifier = Modifier.padding(bottom = 8.dp))
-        }
-        if (categories.isEmpty()) {
+    val listState = rememberScalingLazyListState()
+    Box(modifier = Modifier.fillMaxSize().background(NavyBackground)) {
+        ScalingLazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
             item {
-                Text(
-                    text = if (allCategories.isEmpty()) "동기화된 카테고리가 없습니다.\n모바일 앱을 열어주세요."
-                    else "시간 측정 가능한 카테고리가 없습니다.",
-                    fontSize = 11.sp,
-                    color = Color.Gray,
-                    textAlign = TextAlign.Center
-                )
+                Text("카테고리 선택", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.LightGray, modifier = Modifier.padding(bottom = 8.dp))
             }
-        } else {
-            items(categories) { category ->
-                val typeTag = when (category.entryType) {
-                    "COUNT" -> " #"
-                    "EVENT" -> " 📍"
-                    else -> ""
+            if (categories.isEmpty()) {
+                item {
+                    Text(
+                        text = if (allCategories.isEmpty()) "동기화된 카테고리가 없습니다.\n모바일 앱을 열어주세요."
+                        else "시간 측정 가능한 카테고리가 없습니다.",
+                        fontSize = 11.sp,
+                        color = Color.Gray,
+                        textAlign = TextAlign.Center
+                    )
                 }
-                Chip(
-                    onClick = { onCategorySelected(category) },
-                    label = { Text("${category.displayName}$typeTag", color = Color.White, fontWeight = FontWeight.Bold) },
-                    colors = ChipDefaults.chipColors(backgroundColor = CardBackground),
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
-                )
+            } else {
+                items(categories) { category ->
+                    val typeTag = when (category.entryType) {
+                        "COUNT" -> " #"
+                        "EVENT" -> " 📍"
+                        else -> ""
+                    }
+                    Chip(
+                        onClick = { onCategorySelected(category) },
+                        label = { Text("${category.displayName}$typeTag", color = Color.White, fontWeight = FontWeight.Bold) },
+                        colors = ChipDefaults.chipColors(backgroundColor = CardBackground),
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
+                    )
+                }
             }
         }
+        PositionIndicator(scalingLazyListState = listState)
     }
 }
 
@@ -364,20 +401,25 @@ fun CategorySelectScreen(
 fun TimerConfigScreen(categoryDisplay: String, colorHex: String, onStart: (String) -> Unit) {
     val catColor = parseCategoryColor(colorHex)
     val durations = listOf("0" to "제한 없음", "15" to "15분", "25" to "25분", "30" to "30분", "60" to "1시간", "90" to "1.5시간")
-    ScalingLazyColumn(
-        modifier = Modifier.fillMaxSize().background(NavyBackground),
-        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        item { Text("[$categoryDisplay] 타이머", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = catColor, modifier = Modifier.padding(bottom = 8.dp)) }
-        items(durations) { (valStr, displayStr) ->
-            Chip(
-                onClick = { onStart(valStr) },
-                label = { Text(displayStr, fontWeight = FontWeight.Medium) },
-                colors = ChipDefaults.chipColors(backgroundColor = CardBackground),
-                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
-            )
+    val listState = rememberScalingLazyListState()
+    Box(modifier = Modifier.fillMaxSize().background(NavyBackground)) {
+        ScalingLazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            item { Text("[$categoryDisplay] 타이머", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = catColor, modifier = Modifier.padding(bottom = 8.dp)) }
+            items(durations) { (valStr, displayStr) ->
+                Chip(
+                    onClick = { onStart(valStr) },
+                    label = { Text(displayStr, fontWeight = FontWeight.Medium) },
+                    colors = ChipDefaults.chipColors(backgroundColor = CardBackground),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
+                )
+            }
         }
+        PositionIndicator(scalingLazyListState = listState)
     }
 }
 
@@ -385,20 +427,25 @@ fun TimerConfigScreen(categoryDisplay: String, colorHex: String, onStart: (Strin
 fun QuickLogScreen(categoryDisplay: String, colorHex: String, onSave: (Int) -> Unit) {
     val catColor = parseCategoryColor(colorHex)
     val options = listOf(15 to "15분", 30 to "30분", 45 to "45분", 60 to "1시간", 90 to "1.5시간", 120 to "2시간")
-    ScalingLazyColumn(
-        modifier = Modifier.fillMaxSize().background(NavyBackground),
-        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        item { Text("[$categoryDisplay] 시간 기록", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = catColor, modifier = Modifier.padding(bottom = 8.dp)) }
-        items(options) { (mins, displayStr) ->
-            Chip(
-                onClick = { onSave(mins) },
-                label = { Text(displayStr, fontWeight = FontWeight.Medium) },
-                colors = ChipDefaults.chipColors(backgroundColor = CardBackground),
-                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
-            )
+    val listState = rememberScalingLazyListState()
+    Box(modifier = Modifier.fillMaxSize().background(NavyBackground)) {
+        ScalingLazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            item { Text("[$categoryDisplay] 시간 기록", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = catColor, modifier = Modifier.padding(bottom = 8.dp)) }
+            items(options) { (mins, displayStr) ->
+                Chip(
+                    onClick = { onSave(mins) },
+                    label = { Text(displayStr, fontWeight = FontWeight.Medium) },
+                    colors = ChipDefaults.chipColors(backgroundColor = CardBackground),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
+                )
+            }
         }
+        PositionIndicator(scalingLazyListState = listState)
     }
 }
 

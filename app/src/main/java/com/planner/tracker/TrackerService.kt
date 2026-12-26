@@ -435,7 +435,7 @@ class TrackerService : Service() {
             .setContentTitle(title)
             .setContentText(desc)
             .setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setSmallIcon(R.drawable.ic_stat_planner)
             .setOngoing(true)
             .setContentIntent(openPending)
             .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -483,7 +483,7 @@ class TrackerService : Service() {
             this, 20, openIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         val notification = NotificationCompat.Builder(this, "timer_alarm")
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setSmallIcon(R.drawable.ic_stat_planner)
             .setContentTitle("⏰ 타이머 완료")
             .setContentText("설정한 시간이 되었습니다! 탭하여 기록을 저장하세요.")
             .setPriority(NotificationCompat.PRIORITY_HIGH)

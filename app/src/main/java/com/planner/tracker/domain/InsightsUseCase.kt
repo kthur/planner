@@ -114,13 +114,14 @@ class InsightsUseCase(private val reflectionDao: ReflectionDao) {
     }
 
     fun summarizePlanVsActual(planItems: List<PlanItem>, entries: List<Entry>): PlanVsActualSummary {
-        val plannedMinutes = planItems.sumOf { it.plannedMinutes }
-        val actualSeconds = entries.sumOf { it.effectiveDurationSeconds }
-        val completed = planItems.count { it.status == "DONE" }
+        val activePlans = planItems.filter { it.status != "SKIPPED" }
+        val plannedMinutes = activePlans.sumOf { it.plannedMinutes.coerceAtLeast(0) }
+        val actualSeconds = entries.sumOf { it.effectiveDurationSeconds.coerceAtLeast(0) }
+        val completed = activePlans.count { it.status == "DONE" }
         return PlanVsActualSummary(
             plannedTotalMinutes = plannedMinutes,
             actualTotalSeconds = actualSeconds,
-            plannedCount = planItems.size,
+            plannedCount = activePlans.size,
             completedPlans = completed
         )
     }
