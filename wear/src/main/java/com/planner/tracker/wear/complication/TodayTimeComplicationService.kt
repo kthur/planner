@@ -38,7 +38,7 @@ class TodayTimeComplicationService : SuspendingComplicationDataSourceService() {
         var goalPercent = 0
         val todayKey = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(Date())
 
-        withContext(Dispatchers.IO) {
+        withContext<Unit>(Dispatchers.IO) {
             try {
                 val dataClient = Wearable.getDataClient(applicationContext)
                 val uri = Uri.Builder().scheme("wear").path("/today_total_minutes").build()
