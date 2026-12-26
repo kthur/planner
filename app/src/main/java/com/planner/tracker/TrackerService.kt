@@ -102,7 +102,16 @@ class TrackerService : Service() {
         return if (categoriesStr.isBlank()) emptySet() else categoriesStr.split(",").filter { it.isNotBlank() }.toSet()
     }
 
-    // Note: Service.onTimeout(startId, fgsType) requires compileSdk 35+. Add override when upgrading SDK in Phase 4.
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        Log.w(TAG, "Foreground service timeout reached (startId=$startId, fgsType=$fgsType)")
+        stopped = true
+        stateJob?.cancel()
+        stateJob = null
+        stopLoopAndClearUi()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf(startId)
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val container = (application as PlannerApp).container
         val prefsRepo = container.preferences

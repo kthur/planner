@@ -30,12 +30,12 @@ val hasCiSigning = signingStorePath != null &&
 
 android {
     namespace = "com.planner.tracker"
-    compileSdk = 34
+    compileSdk = 35
 
     defaultConfig {
         applicationId = "com.planner.tracker"
         minSdk = 26
-        targetSdk = 34
+        targetSdk = 35
         versionCode = ciVersionCode
         versionName = ciVersionName
     }

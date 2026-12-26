@@ -27,12 +27,12 @@ val hasCiSigning = signingStorePath != null &&
 
 android {
     namespace = "com.planner.tracker.wear"
-    compileSdk = 34
+    compileSdk = 35
 
     defaultConfig {
         applicationId = "com.planner.tracker" // Must match handheld appId for data layer connection
         minSdk = 26
-        targetSdk = 34
+        targetSdk = 35
         versionCode = ciVersionCode
         versionName = ciVersionName
     }

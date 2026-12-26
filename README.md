@@ -23,7 +23,7 @@
 | Background | WorkManager (`CloudSyncWorker`, `InactivityCheckWorker`) + Foreground Service (`TrackerService`) |
 | Cloud | Firebase Auth, Firestore (`firestore.rules`, `firestore.indexes.json`), Storage (`storage.rules`), FCM, Crashlytics |
 | Map | osmdroid 6.1.18 |
-| Build | Gradle 8.10.2 KTS + AGP 8.7.3 (compileSdk/targetSdk 34, minSdk 26, JDK 17) |
+| Build | Gradle 8.10.2 KTS + AGP 8.7.3 (compileSdk/targetSdk 35, minSdk 26, JDK 17) |
 | CI/CD | GitHub Actions (`.github/workflows/android-build.yml`) |
 
 ## 프로젝트 구조
@@ -77,7 +77,7 @@ npx -y firebase-tools@latest emulators:exec --non-interactive --only firestore -
 
 - Android Studio (AGP 8.7.3 지원 버전)
 - JDK 17
-- Android SDK 34
+- Android SDK 35
 - Gradle 8.10.2 (Wrapper 포함)
 
 ## 라이선스
