@@ -87,6 +87,7 @@ fun TodayScreen(
     suggestedGoals: List<Goal>,
     goals: List<Goal>,
     goalProgressMap: Map<Long, GoalProgress>,
+    todayGoalPercentOverride: Int? = null,
     templates: List<Template>,
     currentStreak: Int,
     timerState: ActiveTimerState,
@@ -124,10 +125,22 @@ fun TodayScreen(
     var showShortStopDialog by remember { mutableStateOf(false) }
 
     val todaySeconds = remember(todayEntries, todayDayStart, todayEnd) {
-        todayEntries.filter { it.date in todayDayStart..todayEnd }.sumOf { it.effectiveDurationSeconds }
+        todayEntries.sumOf { entry ->
+            if (entry.startTime > 0L && entry.endTime > entry.startTime) {
+                if (entry.startTime < todayDayStart || entry.endTime > todayEnd) {
+                    val clipStart = maxOf(entry.startTime, todayDayStart)
+                    val clipEnd = minOf(entry.endTime, todayEnd)
+                    ((clipEnd - clipStart) / 1000L).coerceAtLeast(0L).toInt()
+                } else {
+                    entry.effectiveDurationSeconds
+                }
+            } else if (entry.date in todayDayStart..todayEnd) {
+                entry.effectiveDurationSeconds
+            } else 0
+        }
     }
-    val todayGoalPercent = remember(goalProgressMap) {
-        if (goalProgressMap.isEmpty()) 0
+    val todayGoalPercent = remember(goalProgressMap, todayGoalPercentOverride) {
+        todayGoalPercentOverride ?: if (goalProgressMap.isEmpty()) 0
         else (goalProgressMap.values.map { it.progressRatio.coerceIn(0f, 1f) }.average() * 100).toInt()
     }
 
@@ -262,7 +275,7 @@ fun TodayScreen(
                     Spacer(Modifier.width(6.dp))
                     FilledIconButton(
                         onClick = {
-                            if (elapsedSeconds in 1L..59L) {
+                            if (elapsedSeconds < 60L) {
                                 showShortStopDialog = true
                             } else {
                                 onStopTimer(true, false)

@@ -20,7 +20,7 @@ class AppContainer(context: Context) {
         )
     }
     val goalProgressUseCase: GoalProgressUseCase by lazy { GoalProgressUseCase() }
-    val planUseCase: PlanUseCase by lazy { PlanUseCase(database.planItemDao()) }
+    val planUseCase: PlanUseCase by lazy { PlanUseCase(database.planItemDao(), database.entryDao()) }
     val insightsUseCase: InsightsUseCase by lazy { InsightsUseCase(database.reflectionDao()) }
     val trackingManager: TrackingManager by lazy { TrackingManager(appContext, preferences) }
     val syncManager: SyncManager by lazy { SyncManager(appContext, database, preferences, goalProgressUseCase) }

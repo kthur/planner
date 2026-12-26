@@ -7,24 +7,37 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.util.Log
 import android.view.View
 import android.widget.RemoteViews
 import com.planner.tracker.MainActivity
 import com.planner.tracker.PlannerApp
 import com.planner.tracker.R
 import com.planner.tracker.data.Repository
-import com.planner.tracker.viewmodel.Streaks
 import com.planner.tracker.domain.TimeUtils
+import com.planner.tracker.viewmodel.Streaks
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Calendar
 
 class GoalWidgetProvider : AppWidgetProvider() {
+    companion object {
+        private const val TAG = "GoalWidgetProvider"
+        private const val UPDATE_TIMEOUT_MS = 8_000L
+        private val widgetScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    }
 
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
-        if (intent.action == Intent.ACTION_DATE_CHANGED || intent.action == Intent.ACTION_TIME_CHANGED) {
+        val action = intent.action
+        if (
+            action == Intent.ACTION_DATE_CHANGED ||
+            action == Intent.ACTION_TIME_CHANGED ||
+            action == Intent.ACTION_TIMEZONE_CHANGED
+        ) {
             val mgr = AppWidgetManager.getInstance(context)
             val ids = mgr.getAppWidgetIds(ComponentName(context, GoalWidgetProvider::class.java))
             if (ids.isNotEmpty()) {
@@ -38,96 +51,109 @@ class GoalWidgetProvider : AppWidgetProvider() {
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray
     ) {
+        val appContext = context.applicationContext
         val pendingResult = goAsync()
-        CoroutineScope(Dispatchers.IO).launch {
+        widgetScope.launch {
             try {
-                val app = context.applicationContext as PlannerApp
-                val repository = app.container.repository
-                val goalUseCase = app.container.goalProgressUseCase
-                val timerState = app.container.preferences.getActiveTimerOnce()
+                withTimeoutOrNull(UPDATE_TIMEOUT_MS) {
+                    val app = appContext as PlannerApp
+                    val repository = app.container.repository
+                    val goalUseCase = app.container.goalProgressUseCase
+                    val timerState = app.container.preferences.getActiveTimerOnce()
 
-                val now = System.currentTimeMillis()
-                val cal = Calendar.getInstance().apply { timeInMillis = now }
-                val year = cal.get(Calendar.YEAR)
-                val month = cal.get(Calendar.MONTH) + 1
+                    val now = System.currentTimeMillis()
+                    val cal = Calendar.getInstance().apply { timeInMillis = now }
+                    val year = cal.get(Calendar.YEAR)
+                    val month = cal.get(Calendar.MONTH) + 1
 
-                val todayRange = Repository.getDayRange(now)
-                val monthRange = Repository.getMonthRange(year, month)
+                    val todayRange = Repository.getDayRange(now)
+                    val monthRange = Repository.getMonthRange(year, month)
 
-                val todayEntries = repository.getEntriesBetweenOnce(todayRange.first, todayRange.second)
-                val monthEntries = repository.getEntriesBetweenOnce(monthRange.first, monthRange.second)
-                val todaySeconds = todayEntries.sumOf { it.effectiveDurationSeconds }
-                val monthSeconds = monthEntries.sumOf { it.effectiveDurationSeconds }
-                val streak = Streaks.calculate(repository.getDistinctDatesOnce()).current
-
-                val activeGoals = repository.getActiveGoalsOnce()
-                val topGoalInfo = if (activeGoals.isNotEmpty()) {
-                    val ranges = activeGoals.map { goalUseCase.resolveRange(it, now, year, month) }
-                    val entriesForGoals = repository.getEntriesBetweenOnce(
-                        ranges.minOf { it.first },
-                        ranges.maxOf { it.second }
-                    )
-                    val top = activeGoals.first()
-                    val progress = goalUseCase.calculateProgress(top, entriesForGoals, now, year, month)
-                    val pct = (progress.progressRatio * 100).toInt().coerceIn(0, 100)
-                    val label = top.displayTitle.ifBlank { top.category }
-                    Triple("목표: $label ($pct%)", pct, true)
-                } else {
-                    Triple("진행 중인 목표 없음", 0, false)
-                }
-
-                val timerText = when {
-                    timerState.isRunning -> {
-                        val elapsed = TimeUtils.formatTimerClock(timerState.currentElapsedSeconds(now))
-                        val cat = timerState.categoryDisplays.ifBlank { "활동" }
-                        "▶ $cat 측정 중 ($elapsed)"
+                    val todayEntries = repository.getEntriesWithSpilloverOnce(todayRange.first, todayRange.second)
+                    val monthEntries = repository.getEntriesBetweenOnce(monthRange.first, monthRange.second)
+                    val todaySeconds = todayEntries.sumOf { entry ->
+                        if (entry.startTime > 0L && entry.endTime > entry.startTime &&
+                            (entry.startTime < todayRange.first || entry.endTime > todayRange.second)
+                        ) {
+                            val cs = maxOf(entry.startTime, todayRange.first)
+                            val ce = minOf(entry.endTime, todayRange.second)
+                            ((ce - cs) / 1000L).coerceAtLeast(0L).toInt()
+                        } else {
+                            entry.effectiveDurationSeconds
+                        }
                     }
-                    timerState.isPaused -> {
-                        val elapsed = TimeUtils.formatTimerClock(timerState.currentElapsedSeconds(now))
-                        val cat = timerState.categoryDisplays.ifBlank { "활동" }
-                        "⏸ $cat 일시정지 ($elapsed)"
-                    }
-                    else -> ""
-                }
+                    val monthSeconds = monthEntries.sumOf { it.effectiveDurationSeconds }
+                    val streak = Streaks.calculate(repository.getDistinctDatesOnce()).current
 
-                for (appWidgetId in appWidgetIds) {
-                    val views = RemoteViews(context.packageName, R.layout.goal_widget_layout)
-                    views.setTextViewText(R.id.widget_title, "Planner")
-                    views.setTextViewText(R.id.widget_streak, if (streak > 0) "🔥 ${streak}일" else "")
-                    if (timerText.isNotEmpty()) {
-                        views.setViewVisibility(R.id.widget_timer_status, View.VISIBLE)
-                        views.setTextViewText(R.id.widget_timer_status, timerText)
+                    val activeGoals = repository.getActiveGoalsOnce()
+                    val topGoalInfo = if (activeGoals.isNotEmpty()) {
+                        val top = activeGoals.first()
+                        val topRange = goalUseCase.resolveRange(top, now, year, month)
+                        val entriesForTop = repository.getEntriesBetweenOnce(topRange.first, topRange.second)
+                        val progress = goalUseCase.calculateProgress(top, entriesForTop, now, year, month)
+                        val pct = (progress.progressRatio * 100).toInt().coerceIn(0, 100)
+                        val catDisplay = repository.getCategoryByName(top.category)?.displayName ?: top.category
+                        val label = top.displayTitle.ifBlank { catDisplay }
+                        Triple("목표: $label ($pct%)", pct, true)
                     } else {
-                        views.setViewVisibility(R.id.widget_timer_status, View.GONE)
+                        Triple("진행 중인 목표 없음", 0, false)
                     }
-                    views.setTextViewText(R.id.widget_today, "오늘 ${TimeUtils.formatDurationSeconds(todaySeconds)}")
-                    views.setTextViewText(R.id.widget_month_total, "이번 달 ${TimeUtils.formatDurationSeconds(monthSeconds)}")
-                    views.setTextViewText(R.id.widget_goal_progress, topGoalInfo.first)
-                    views.setProgressBar(R.id.widget_goal_bar, 100, topGoalInfo.second, false)
-                    views.setViewVisibility(
-                        R.id.widget_goal_bar,
-                        if (topGoalInfo.third) View.VISIBLE else View.GONE
-                    )
 
-                    views.setOnClickPendingIntent(
-                        R.id.widget_title,
-                        deepLinkPendingIntent(context, 100, "planner://today")
-                    )
-                    views.setOnClickPendingIntent(
-                        R.id.widget_btn_timer,
-                        deepLinkPendingIntent(context, 101, "planner://timer")
-                    )
-                    views.setOnClickPendingIntent(
-                        R.id.widget_btn_record,
-                        deepLinkPendingIntent(context, 102, "planner://record?mode=manual")
-                    )
-                    views.setOnClickPendingIntent(
-                        R.id.widget_btn_goals,
-                        deepLinkPendingIntent(context, 103, "planner://goals")
-                    )
+                    val timerText = when {
+                        timerState.isRunning -> {
+                            val elapsed = TimeUtils.formatTimerClock(timerState.currentElapsedSeconds(now))
+                            val cat = timerState.categoryDisplays.ifBlank { "활동" }
+                            "▶ $cat 측정 중 ($elapsed)"
+                        }
+                        timerState.isPaused -> {
+                            val elapsed = TimeUtils.formatTimerClock(timerState.currentElapsedSeconds(now))
+                            val cat = timerState.categoryDisplays.ifBlank { "활동" }
+                            "⏸ $cat 일시정지 ($elapsed)"
+                        }
+                        else -> ""
+                    }
 
-                    appWidgetManager.updateAppWidget(appWidgetId, views)
-                }
+                    for (appWidgetId in appWidgetIds) {
+                        val views = RemoteViews(appContext.packageName, R.layout.goal_widget_layout)
+                        views.setTextViewText(R.id.widget_title, "Planner")
+                        views.setTextViewText(R.id.widget_streak, if (streak > 0) "🔥 ${streak}일" else "")
+                        if (timerText.isNotEmpty()) {
+                            views.setViewVisibility(R.id.widget_timer_status, View.VISIBLE)
+                            views.setTextViewText(R.id.widget_timer_status, timerText)
+                        } else {
+                            views.setViewVisibility(R.id.widget_timer_status, View.GONE)
+                        }
+                        views.setTextViewText(R.id.widget_today, "오늘 ${TimeUtils.formatDurationSeconds(todaySeconds)}")
+                        views.setTextViewText(R.id.widget_month_total, "이번 달 ${TimeUtils.formatDurationSeconds(monthSeconds)}")
+                        views.setTextViewText(R.id.widget_goal_progress, topGoalInfo.first)
+                        views.setProgressBar(R.id.widget_goal_bar, 100, topGoalInfo.second, false)
+                        views.setViewVisibility(
+                            R.id.widget_goal_bar,
+                            if (topGoalInfo.third) View.VISIBLE else View.GONE
+                        )
+
+                        views.setOnClickPendingIntent(
+                            R.id.widget_title,
+                            deepLinkPendingIntent(appContext, 100, "planner://today")
+                        )
+                        views.setOnClickPendingIntent(
+                            R.id.widget_btn_timer,
+                            deepLinkPendingIntent(appContext, 101, "planner://timer")
+                        )
+                        views.setOnClickPendingIntent(
+                            R.id.widget_btn_record,
+                            deepLinkPendingIntent(appContext, 102, "planner://record?mode=manual")
+                        )
+                        views.setOnClickPendingIntent(
+                            R.id.widget_btn_goals,
+                            deepLinkPendingIntent(appContext, 103, "planner://goals")
+                        )
+
+                        appWidgetManager.updateAppWidget(appWidgetId, views)
+                    }
+                } ?: Log.w(TAG, "Widget update timed out after ${UPDATE_TIMEOUT_MS}ms")
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to update GoalWidget", e)
             } finally {
                 pendingResult.finish()
             }

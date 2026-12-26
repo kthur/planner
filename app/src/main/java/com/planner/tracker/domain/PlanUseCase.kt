@@ -1,12 +1,16 @@
 package com.planner.tracker.domain
 
+import com.planner.tracker.data.EntryDao
 import com.planner.tracker.data.Goal
 import com.planner.tracker.data.PlanItem
 import com.planner.tracker.data.PlanItemDao
 import com.planner.tracker.data.Repository
 import kotlinx.coroutines.flow.Flow
 
-class PlanUseCase(private val planItemDao: PlanItemDao) {
+class PlanUseCase(
+    private val planItemDao: PlanItemDao,
+    private val entryDao: EntryDao? = null
+) {
     fun observeForDate(dateMs: Long): Flow<List<PlanItem>> {
         val dayStart = Repository.getDayRange(dateMs).first
         return planItemDao.getByDate(dayStart)
@@ -97,7 +101,10 @@ class PlanUseCase(private val planItemDao: PlanItemDao) {
 
     suspend fun updateItem(item: PlanItem) = planItemDao.update(item)
 
-    suspend fun deleteItem(id: Long) = planItemDao.deleteById(id)
+    suspend fun deleteItem(id: Long) {
+        entryDao?.clearPlanItemId(id)
+        planItemDao.deleteById(id)
+    }
 
     suspend fun markDone(planItemId: Long, entryId: Long) = planItemDao.markDone(planItemId, entryId)
 

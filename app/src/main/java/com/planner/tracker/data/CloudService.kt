@@ -100,6 +100,17 @@ object CloudService {
         awaitClose { registration.remove() }
     }
 
+    suspend fun getUserProfileOnce(uid: String): UserProfile? {
+        return try {
+            val snapshot = firestore.collection("users").document(uid).get().await()
+            if (snapshot.exists()) snapshot.toObject(UserProfile::class.java) else null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     suspend fun registerUser(email: String, password: String, displayName: String): Result<FirebaseUser> {
         return try {
             val authResult = suspendCancellableCoroutine<Result<FirebaseUser>> { continuation ->

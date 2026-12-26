@@ -90,6 +90,7 @@ fun InsightsScreen(
     monthlyStats: List<CategoryDurationStat>,
     weeklyDailyStats: List<DailyStat>,
     monthlyDailyStats: List<DailyStat>,
+    monthlyDailyCategoryMap: Map<Long, List<String>> = emptyMap(),
     hourlyStats: List<HourStat>,
     currentWeeklyReflection: Reflection?,
     currentMonthlyReflection: Reflection?,
@@ -180,10 +181,22 @@ fun InsightsScreen(
                 ) {
                     item {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = { onSelectDate(selectedDate - 86_400_000L) }) { Icon(Icons.Default.ChevronLeft, contentDescription = "이전 날") }
+                            IconButton(onClick = {
+                                val prev = Calendar.getInstance().apply {
+                                    timeInMillis = selectedDate
+                                    add(Calendar.DAY_OF_MONTH, -1)
+                                }.timeInMillis
+                                onSelectDate(prev)
+                            }) { Icon(Icons.Default.ChevronLeft, contentDescription = "이전 날") }
                             Text(dateFmt.format(Date(selectedDate)), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
                             Row {
-                                IconButton(onClick = { onSelectDate(selectedDate + 86_400_000L) }) { Icon(Icons.Default.ChevronRight, contentDescription = "다음 날") }
+                                IconButton(onClick = {
+                                    val next = Calendar.getInstance().apply {
+                                        timeInMillis = selectedDate
+                                        add(Calendar.DAY_OF_MONTH, 1)
+                                    }.timeInMillis
+                                    onSelectDate(next)
+                                }) { Icon(Icons.Default.ChevronRight, contentDescription = "다음 날") }
                                 IconButton(onClick = {
                                     val topCat = dailyStats.maxByOrNull { it.totalSeconds }?.let { categoryMap[it.category]?.displayName ?: it.category }
                                     onShareStatsCard(dateFmt.format(Date(selectedDate)), summary.actualTotalMinutes, currentStreak, topCat)
@@ -284,9 +297,21 @@ fun InsightsScreen(
                 ) {
                     item {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = { onSelectDate(selectedDate - 7 * 86_400_000L) }) { Icon(Icons.Default.ChevronLeft, contentDescription = "이전 주") }
+                            IconButton(onClick = {
+                                val prev = Calendar.getInstance().apply {
+                                    timeInMillis = selectedDate
+                                    add(Calendar.DAY_OF_MONTH, -7)
+                                }.timeInMillis
+                                onSelectDate(prev)
+                            }) { Icon(Icons.Default.ChevronLeft, contentDescription = "이전 주") }
                             Text(weekKey, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                            IconButton(onClick = { onSelectDate(selectedDate + 7 * 86_400_000L) }) { Icon(Icons.Default.ChevronRight, contentDescription = "다음 주") }
+                            IconButton(onClick = {
+                                val next = Calendar.getInstance().apply {
+                                    timeInMillis = selectedDate
+                                    add(Calendar.DAY_OF_MONTH, 7)
+                                }.timeInMillis
+                                onSelectDate(next)
+                            }) { Icon(Icons.Default.ChevronRight, contentDescription = "다음 주") }
                         }
                     }
 
@@ -313,6 +338,7 @@ fun InsightsScreen(
                     item {
                         ReflectionCard(
                             title = "주간 회고 ($weekKey)",
+                            periodKey = "WEEKLY:$weekKey",
                             existing = currentWeeklyReflection,
                             missedGoals = missedWeeklyGoals,
                             onSave = { rating, wins, blockers, nextAction ->
@@ -326,15 +352,21 @@ fun InsightsScreen(
 
             // ── 월간 ──
             2 -> {
-                val monthKey = String.format("%04d-%02d", currentYear, currentMonth)
-                val dailyCategoryMap = remember(monthlyDailyStats) { emptyMap<Long, List<String>>() }
+                val monthKey = String.format(Locale.ROOT, "%04d-%02d", currentYear, currentMonth)
                 val missedMonthlyGoals = remember(goals, goalProgressMap) {
                     goals.filter { it.periodType == "MONTHLY" && !it.effectiveCompleted && goalProgressMap[it.id]?.isAchieved == false }
                 }
-                val dotMap = remember(gpsEntries, currentYear, currentMonth) {
-                    val range = Repository.getMonthRange(currentYear, currentMonth)
-                    gpsEntries.filter { it.date in range.first..range.second }.groupBy { it.date }
-                        .mapValues { (_, list) -> list.map { it.category }.distinct() }
+                val dotMap = remember(monthlyDailyCategoryMap, gpsEntries, currentYear, currentMonth) {
+                    if (monthlyDailyCategoryMap.isNotEmpty()) {
+                        monthlyDailyCategoryMap.entries.associate { (date, cats) ->
+                            Repository.getDayRange(date).first to cats
+                        }
+                    } else {
+                        val range = Repository.getMonthRange(currentYear, currentMonth)
+                        gpsEntries.filter { it.date in range.first..range.second }
+                            .groupBy { Repository.getDayRange(it.date).first }
+                            .mapValues { (_, list) -> list.map { it.category }.distinct() }
+                    }
                 }
 
                 LazyColumn(
@@ -356,7 +388,7 @@ fun InsightsScreen(
                         MonthCalendar(
                             year = currentYear,
                             month = currentMonth,
-                            dailyCategoryMap = dotMap.ifEmpty { dailyCategoryMap },
+                            dailyCategoryMap = dotMap,
                             categoryMap = categoryMap,
                             onDateClick = { clickedMs ->
                                 onSelectDate(clickedMs)
@@ -395,6 +427,7 @@ fun InsightsScreen(
                     item {
                         ReflectionCard(
                             title = "월간 회고 ($monthKey)",
+                            periodKey = "MONTHLY:$monthKey",
                             existing = currentMonthlyReflection,
                             missedGoals = missedMonthlyGoals,
                             onSave = { rating, wins, blockers, nextAction ->
@@ -480,15 +513,16 @@ private fun CategoryBreakdownCard(
 @Composable
 private fun ReflectionCard(
     title: String,
+    periodKey: String,
     existing: Reflection?,
     missedGoals: List<Goal>,
     onSave: (rating: Int, wins: String, blockers: String, nextAction: String) -> Unit,
     onAdjustGoalTarget: (Goal, Int) -> Unit
 ) {
-    var rating by remember(existing) { mutableIntStateOf(existing?.rating ?: 3) }
-    var wins by remember(existing) { mutableStateOf(existing?.wins.orEmpty()) }
-    var blockers by remember(existing) { mutableStateOf(existing?.blockers.orEmpty()) }
-    var nextAction by remember(existing) { mutableStateOf(existing?.nextAction.orEmpty()) }
+    var rating by remember(periodKey, existing?.id, existing?.updatedAt) { mutableIntStateOf(existing?.rating ?: 3) }
+    var wins by remember(periodKey, existing?.id, existing?.updatedAt) { mutableStateOf(existing?.wins.orEmpty()) }
+    var blockers by remember(periodKey, existing?.id, existing?.updatedAt) { mutableStateOf(existing?.blockers.orEmpty()) }
+    var nextAction by remember(periodKey, existing?.id, existing?.updatedAt) { mutableStateOf(existing?.nextAction.orEmpty()) }
 
     Card(
         shape = RoundedCornerShape(16.dp),

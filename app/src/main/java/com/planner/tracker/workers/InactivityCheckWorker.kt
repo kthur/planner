@@ -69,12 +69,12 @@ class InactivityCheckWorker(
         // 1. Streak protection / daily inactivity reminder
         if (todayEntries.isEmpty() && prefs.lastInactivityNotifiedKey != todayKey) {
             val streakResult = Streaks.calculate(repository.getDistinctDatesOnce())
-            if (prefs.streakProtectionEnabled && streakResult.current > 0) {
+            if (prefs.streakProtectionEnabled && streakResult.atRisk > 0) {
                 sendNotification(
                     channelId = CHANNEL_INACTIVITY,
                     channelName = "비활성 및 연속 기록 알림",
                     notifId = 2001,
-                    title = "🔥 ${streakResult.current}일 연속 기록이 끊길 위기예요",
+                    title = "🔥 ${streakResult.atRisk}일 연속 기록이 끊길 위기예요",
                     body = "오늘 1분만 투자해서 연속 기록을 지켜보세요!",
                     deepLink = "planner://record?mode=manual"
                 )

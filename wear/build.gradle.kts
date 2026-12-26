@@ -50,7 +50,6 @@ android {
 
     buildTypes {
         debug {
-            applicationIdSuffix = ".wear"
             if (hasCiSigning) {
                 signingConfig = signingConfigs.getByName("ciSigning")
             }

@@ -1,6 +1,5 @@
 package com.planner.tracker.wear.presentation
 
-import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -54,6 +53,7 @@ import androidx.wear.compose.navigation.SwipeDismissableNavHost
 import androidx.wear.compose.navigation.composable
 import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
 import kotlinx.coroutines.delay
+import java.util.Locale
 
 private val NavyBackground = Color(0xFF1A1A2E)
 private val CardBackground = Color(0xFF1E2A4A)
@@ -142,56 +142,63 @@ fun WearApp(viewModel: WearViewModel = viewModel()) {
                 val action = backStackEntry.arguments?.getString("action") ?: "track"
                 CategorySelectScreen(
                     viewModel = viewModel,
+                    timerOnly = action == "track",
                     onCategorySelected = { category ->
-                        val n = Uri.encode(category.name)
-                        val d = Uri.encode(category.displayName)
-                        val c = Uri.encode(category.colorHex)
+                        viewModel.selectCategory(category)
                         if (action == "track") {
-                            navController.navigate("config_timer/$n/$d/$c")
+                            navController.navigate("config_timer")
                         } else {
                             when (category.entryType) {
-                                "COUNT" -> navController.navigate("quick_count/$n/$d/$c")
-                                "EVENT" -> navController.navigate("quick_event/$n/$d/$c")
-                                else -> navController.navigate("quick_log/$n/$d/$c")
+                                "COUNT" -> navController.navigate("quick_count")
+                                "EVENT" -> navController.navigate("quick_event")
+                                else -> navController.navigate("quick_log")
                             }
                         }
                     }
                 )
             }
-            composable("config_timer/{catName}/{catDisplay}/{colorHex}") { entry ->
-                val catName = Uri.decode(entry.arguments?.getString("catName").orEmpty())
-                val catDisplay = Uri.decode(entry.arguments?.getString("catDisplay").orEmpty())
-                val colorHex = Uri.decode(entry.arguments?.getString("colorHex") ?: "FFFFFF")
-                TimerConfigScreen(catDisplay, colorHex) { durationMins ->
-                    viewModel.startTracking(setOf(catName), catDisplay, "", durationMins)
-                    navController.popBackStack("main", false)
+            composable("config_timer") {
+                val cat = viewModel.selectedCategory.collectAsState().value
+                if (cat == null) {
+                    LaunchedEffect(Unit) { navController.popBackStack("main", false) }
+                } else {
+                    TimerConfigScreen(cat.displayName, cat.colorHex) { durationMins ->
+                        viewModel.startTracking(setOf(cat.name), cat.displayName, "", durationMins)
+                        navController.popBackStack("main", false)
+                    }
                 }
             }
-            composable("quick_log/{catName}/{catDisplay}/{colorHex}") { entry ->
-                val catName = Uri.decode(entry.arguments?.getString("catName").orEmpty())
-                val catDisplay = Uri.decode(entry.arguments?.getString("catDisplay").orEmpty())
-                val colorHex = Uri.decode(entry.arguments?.getString("colorHex") ?: "FFFFFF")
-                QuickLogScreen(catDisplay, colorHex) { mins ->
-                    viewModel.quickLog(catName, mins, "Watch Quick Log")
-                    navController.popBackStack("main", false)
+            composable("quick_log") {
+                val cat = viewModel.selectedCategory.collectAsState().value
+                if (cat == null) {
+                    LaunchedEffect(Unit) { navController.popBackStack("main", false) }
+                } else {
+                    QuickLogScreen(cat.displayName, cat.colorHex) { mins ->
+                        viewModel.quickLog(cat.name, mins, "Watch Quick Log")
+                        navController.popBackStack("main", false)
+                    }
                 }
             }
-            composable("quick_count/{catName}/{catDisplay}/{colorHex}") { entry ->
-                val catName = Uri.decode(entry.arguments?.getString("catName").orEmpty())
-                val catDisplay = Uri.decode(entry.arguments?.getString("catDisplay").orEmpty())
-                val colorHex = Uri.decode(entry.arguments?.getString("colorHex") ?: "FFFFFF")
-                QuickCountScreen(catDisplay, colorHex) { cnt ->
-                    viewModel.quickLogCount(catName, cnt, "Watch Count")
-                    navController.popBackStack("main", false)
+            composable("quick_count") {
+                val cat = viewModel.selectedCategory.collectAsState().value
+                if (cat == null) {
+                    LaunchedEffect(Unit) { navController.popBackStack("main", false) }
+                } else {
+                    QuickCountScreen(cat.displayName, cat.colorHex) { cnt ->
+                        viewModel.quickLogCount(cat.name, cnt, "Watch Count")
+                        navController.popBackStack("main", false)
+                    }
                 }
             }
-            composable("quick_event/{catName}/{catDisplay}/{colorHex}") { entry ->
-                val catName = Uri.decode(entry.arguments?.getString("catName").orEmpty())
-                val catDisplay = Uri.decode(entry.arguments?.getString("catDisplay").orEmpty())
-                val colorHex = Uri.decode(entry.arguments?.getString("colorHex") ?: "FFFFFF")
-                QuickEventScreen(catDisplay, colorHex) {
-                    viewModel.quickLogEvent(catName, "Watch Event")
-                    navController.popBackStack("main", false)
+            composable("quick_event") {
+                val cat = viewModel.selectedCategory.collectAsState().value
+                if (cat == null) {
+                    LaunchedEffect(Unit) { navController.popBackStack("main", false) }
+                } else {
+                    QuickEventScreen(cat.displayName, cat.colorHex) {
+                        viewModel.quickLogEvent(cat.name, "Watch Event")
+                        navController.popBackStack("main", false)
+                    }
                 }
             }
         }
@@ -249,7 +256,7 @@ fun MainScreen(viewModel: WearViewModel, onNavigateToSelectCategory: (String) ->
                 val hrs = elapsedSeconds / 3600
                 val mins = (elapsedSeconds % 3600) / 60
                 val secs = elapsedSeconds % 60
-                val timeStr = if (hrs > 0) String.format("%d:%02d:%02d", hrs, mins, secs) else String.format("%02d:%02d", mins, secs)
+                val timeStr = if (hrs > 0) String.format(Locale.ROOT, "%d:%02d:%02d", hrs, mins, secs) else String.format(Locale.ROOT, "%02d:%02d", mins, secs)
                 Text(timeStr, fontSize = 23.sp, fontWeight = FontWeight.Black, color = Color.White)
 
                 Spacer(Modifier.height(8.dp))
@@ -259,7 +266,7 @@ fun MainScreen(viewModel: WearViewModel, onNavigateToSelectCategory: (String) ->
                         colors = ButtonDefaults.buttonColors(backgroundColor = if (isPaused) Color(0xFF4CAF50) else Color(0xFFFF9800)),
                         modifier = Modifier.size(34.dp)
                     ) {
-                        Icon(if (isPaused) Icons.Default.PlayArrow else Icons.Default.Pause, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                        Icon(if (isPaused) Icons.Default.PlayArrow else Icons.Default.Pause, contentDescription = if (isPaused) "재개" else "일시정지", tint = Color.White, modifier = Modifier.size(16.dp))
                     }
                     Button(
                         onClick = { viewModel.stopTracking() },
@@ -307,8 +314,16 @@ fun MainScreen(viewModel: WearViewModel, onNavigateToSelectCategory: (String) ->
 }
 
 @Composable
-fun CategorySelectScreen(viewModel: WearViewModel, onCategorySelected: (WearCategory) -> Unit) {
-    val categories by viewModel.categories.collectAsState()
+fun CategorySelectScreen(
+    viewModel: WearViewModel,
+    timerOnly: Boolean = false,
+    onCategorySelected: (WearCategory) -> Unit
+) {
+    val allCategories by viewModel.categories.collectAsState()
+    val categories = remember(allCategories, timerOnly) {
+        if (timerOnly) allCategories.filter { it.entryType == "DURATION" || it.entryType == "BOTH" }
+        else allCategories
+    }
     ScalingLazyColumn(
         modifier = Modifier.fillMaxSize().background(NavyBackground),
         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 24.dp),
@@ -319,7 +334,13 @@ fun CategorySelectScreen(viewModel: WearViewModel, onCategorySelected: (WearCate
         }
         if (categories.isEmpty()) {
             item {
-                Text("동기화된 카테고리가 없습니다.\n모바일 앱을 열어주세요.", fontSize = 11.sp, color = Color.Gray, textAlign = TextAlign.Center)
+                Text(
+                    text = if (allCategories.isEmpty()) "동기화된 카테고리가 없습니다.\n모바일 앱을 열어주세요."
+                    else "시간 측정 가능한 카테고리가 없습니다.",
+                    fontSize = 11.sp,
+                    color = Color.Gray,
+                    textAlign = TextAlign.Center
+                )
             }
         } else {
             items(categories) { category ->

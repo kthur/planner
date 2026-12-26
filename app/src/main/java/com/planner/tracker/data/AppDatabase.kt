@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [Entry::class, Goal::class, CategoryEntity::class, Template::class, PendingDelete::class, PlanItem::class, Reflection::class],
-    version = 15,
+    version = 16,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -134,7 +134,7 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE entries ADD COLUMN syncId TEXT NOT NULL DEFAULT ''")
                 db.execSQL("ALTER TABLE entries ADD COLUMN legacyId INTEGER")
                 db.execSQL("UPDATE entries SET syncId = lower(hex(randomblob(16))), legacyId = id")
-                db.execSQL("CREATE TABLE pending_deletes (syncId TEXT NOT NULL, legacyId INTEGER, uid TEXT NOT NULL, groupId TEXT NOT NULL, PRIMARY KEY(syncId, uid, groupId))")
+                db.execSQL("CREATE TABLE IF NOT EXISTS pending_deletes (syncId TEXT NOT NULL, legacyId INTEGER, uid TEXT NOT NULL, groupId TEXT NOT NULL, PRIMARY KEY(syncId, uid, groupId))")
                 db.execSQL("CREATE INDEX IF NOT EXISTS index_entries_date ON entries(date)")
             }
         }
@@ -171,12 +171,14 @@ abstract class AppDatabase : RoomDatabase() {
                         END,
                         startDate = CASE
                             WHEN yearMonth GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]'
-                            THEN strftime('%s', yearMonth || '-01 00:00:00', 'utc') * 1000
+                                 AND CAST(substr(yearMonth, 6, 2) AS INTEGER) BETWEEN 1 AND 12
+                            THEN COALESCE(strftime('%s', yearMonth || '-01 00:00:00', 'utc') * 1000, 0)
                             ELSE 0
                         END,
                         endDate = CASE
                             WHEN yearMonth GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]'
-                            THEN strftime('%s', yearMonth || '-01 00:00:00', '+1 month', 'utc') * 1000 - 1
+                                 AND CAST(substr(yearMonth, 6, 2) AS INTEGER) BETWEEN 1 AND 12
+                            THEN COALESCE(strftime('%s', yearMonth || '-01 00:00:00', '+1 month', 'utc') * 1000 - 1, 0)
                             ELSE 0
                         END
                 """.trimIndent())
@@ -231,6 +233,34 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_15_16 = object : Migration(15, 16) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Recompute monthly goal bounds using Repository.getMonthRange in local JVM/device timezone
+                // to fix any UTC/timezone offset shift introduced by SQLite strftime in MIGRATION_14_15.
+                val updates = mutableListOf<Triple<Long, Long, Long>>()
+                val cursor = db.query("SELECT id, yearMonth FROM goals WHERE periodType != 'CUSTOM'")
+                cursor.use { c ->
+                    while (c.moveToNext()) {
+                        val id = c.getLong(0)
+                        val ym = c.getString(1).orEmpty()
+                        val match = Regex("^(\\d{4})-(\\d{2})$").matchEntire(ym)
+                        val year = match?.groupValues?.get(1)?.toIntOrNull()
+                        val month = match?.groupValues?.get(2)?.toIntOrNull()
+                        if (year != null && month != null && month in 1..12) {
+                            val (start, end) = Repository.getMonthRange(year, month)
+                            updates.add(Triple(id, start, end))
+                        }
+                    }
+                }
+                for ((id, start, end) in updates) {
+                    db.execSQL(
+                        "UPDATE goals SET startDate = ?, endDate = ? WHERE id = ?",
+                        arrayOf<Any>(start, end, id)
+                    )
+                }
+            }
+        }
+
         val DB_CALLBACK = object : RoomDatabase.Callback() {
             override fun onCreate(db: SupportSQLiteDatabase) {
                 super.onCreate(db)
@@ -254,7 +284,7 @@ abstract class AppDatabase : RoomDatabase() {
                 .addMigrations(
                     MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6,
                     MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11,
-                    MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15
+                    MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16
                 )
                 .build()
                 .also { INSTANCE = it }
