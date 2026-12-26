@@ -17,10 +17,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21
         uses: actions/setup-java@v6
         with:
-          java-version: '17'
+          java-version: '21'
           distribution: 'temurin'
 
       - name: Set up Node.js 22
@@ -29,7 +29,7 @@ jobs:
           node-version: '22'
 
       - name: Test Firestore Security Rules in Emulator
-        run: npx -y firebase-tools@latest emulators:exec --only firestore --project demo-planner "node tests/firestore.mjs"
+        run: npx -y firebase-tools@latest emulators:exec --non-interactive --only firestore --project demo-planner "node tests/firestore.mjs"
 
   build:
     runs-on: ubuntu-latest
