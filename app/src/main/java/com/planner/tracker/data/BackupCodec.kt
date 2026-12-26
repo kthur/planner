@@ -291,13 +291,13 @@ internal object BackupCodec {
                 periodType = periodType,
                 deadline = obj.number("deadline", 0L),
                 isCompleted = isCompleted,
-                title = if (version >= 3L) obj.text("title", desc) else "",
-                periodKey = if (version >= 3L) obj.text("periodKey", if (periodType == "MONTHLY") ym else "") else "",
+                title = if (version >= 3L) obj.text("title", desc) else if (keepV2Defaults) "" else desc,
+                periodKey = if (version >= 3L) obj.text("periodKey", if (periodType == "MONTHLY") ym else "") else if (keepV2Defaults) "" else if (periodType == "MONTHLY") ym else "",
                 startDate = if (version >= 3L) obj.number("startDate", 0L) else 0L,
                 endDate = if (version >= 3L) obj.number("endDate", 0L) else 0L,
-                targetType = if (version >= 3L) obj.text("targetType", inferredTargetType) else "DURATION",
+                targetType = if (version >= 3L) obj.text("targetType", inferredTargetType) else if (keepV2Defaults) "DURATION" else inferredTargetType,
                 autoComplete = if (version >= 3L) obj.bool("autoComplete", true) else true,
-                status = if (version >= 3L) obj.text("status", if (isCompleted) "COMPLETED" else "ACTIVE") else "ACTIVE",
+                status = if (version >= 3L) obj.text("status", if (isCompleted) "COMPLETED" else "ACTIVE") else if (keepV2Defaults) "ACTIVE" else if (isCompleted) "COMPLETED" else "ACTIVE",
                 completedAt = if (version >= 3L) obj.nullableNumber("completedAt") else null,
                 createdAt = if (version >= 3L) obj.number("createdAt", 0L) else 0L
             ).also {
