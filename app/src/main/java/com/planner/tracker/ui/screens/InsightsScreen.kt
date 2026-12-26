@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
@@ -105,6 +106,7 @@ fun InsightsScreen(
     onPrevMonth: () -> Unit,
     onNextMonth: () -> Unit,
     onEditEntry: (Entry) -> Unit,
+    onAdjustEntryCount: ((Entry, Int) -> Unit)? = null,
     onDeleteEntryWithUndo: (Entry) -> Unit,
     onSaveReflection: (periodType: String, periodKey: String, rating: Int, wins: String, blockers: String, nextAction: String) -> Unit,
     onAdjustGoalTarget: (Goal, Int) -> Unit,
@@ -256,28 +258,50 @@ fun InsightsScreen(
                             onValueChange = { searchQuery = it },
                             placeholder = { Text("기록·메모·장소 검색") },
                             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                            trailingIcon = if (searchQuery.isNotEmpty()) {
+                                {
+                                    IconButton(onClick = { searchQuery = "" }) {
+                                        Icon(Icons.Default.Close, contentDescription = "검색어 지우기")
+                                    }
+                                }
+                            } else null,
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true
                         )
                     }
 
-                    items(filteredEntries, key = { it.id }) { entry ->
-                        val isSpillover = entry.date < dayStart && entry.endTime > dayStart
-                        SwipeToDeleteEntryRow(onDelete = { onDeleteEntryWithUndo(entry) }) {
-                            EntryCard(
-                                entry = entry,
-                                categoryInfo = categoryMap,
-                                isSelected = expandedEntryId == entry.id,
-                                isSpillover = isSpillover,
-                                goalTitle = entry.goalId?.let { goalMap[it]?.displayTitle },
-                                onToggleSelect = { expandedEntryId = if (expandedEntryId == entry.id) null else entry.id },
-                                onEdit = { editingEntry = entry },
-                                onDelete = { onDeleteEntryWithUndo(entry) },
-                                onLocationClick = { target ->
-                                    mapFocusId = target.id
-                                    tabIndex = 3
-                                }
-                            )
+                    if (filteredEntries.isEmpty()) {
+                        item {
+                            Box(modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
+                                Text(
+                                    if (searchQuery.isBlank()) "이 날짜에 기록이 없습니다."
+                                    else "'$searchQuery' 검색 결과가 없습니다.",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
+                        }
+                    } else {
+                        items(filteredEntries, key = { it.id }) { entry ->
+                            val isSpillover = entry.date < dayStart && entry.endTime > dayStart
+                            SwipeToDeleteEntryRow(onDelete = { onDeleteEntryWithUndo(entry) }) {
+                                EntryCard(
+                                    entry = entry,
+                                    categoryInfo = categoryMap,
+                                    isSelected = expandedEntryId == entry.id,
+                                    isSpillover = isSpillover,
+                                    goalTitle = entry.goalId?.let { goalMap[it]?.displayTitle },
+                                    onToggleSelect = { expandedEntryId = if (expandedEntryId == entry.id) null else entry.id },
+                                    onEdit = { editingEntry = entry },
+                                    onDelete = { onDeleteEntryWithUndo(entry) },
+                                    onIncrement = if (onAdjustEntryCount != null) { { onAdjustEntryCount(entry, 1) } } else null,
+                                    onDecrement = if (onAdjustEntryCount != null) { { onAdjustEntryCount(entry, -1) } } else null,
+                                    onLocationClick = { target ->
+                                        mapFocusId = target.id
+                                        tabIndex = 3
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -402,7 +426,11 @@ fun InsightsScreen(
                             year = currentYear,
                             month = currentMonth,
                             monthlyDailyStats = monthlyDailyStats,
-                            showCountMode = showCountMode
+                            showCountMode = showCountMode,
+                            onDateClick = { clickedMs ->
+                                onSelectDate(clickedMs)
+                                tabIndex = 0
+                            }
                         )
                     }
 

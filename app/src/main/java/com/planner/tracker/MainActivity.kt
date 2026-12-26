@@ -5,6 +5,7 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -104,6 +105,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         viewModel = ViewModelProvider(this)[PlannerViewModel::class.java]
         exportViewModel = ViewModelProvider(this)[ExportViewModel::class.java]
         if (savedInstanceState == null) {
@@ -421,6 +423,10 @@ class MainActivity : ComponentActivity() {
                                     )
                                 },
                                 onEditEntry = viewModel::updateEntry,
+                                onAdjustEntryCount = { entry, delta ->
+                                    val next = (entry.count + delta).coerceAtLeast(1)
+                                    viewModel.updateEntry(entry.copy(count = next))
+                                },
                                 onDeleteEntryWithUndo = handleDeleteWithUndo,
                                 onLocationClick = { entry ->
                                     insightsInitialTab = 3
@@ -540,6 +546,10 @@ class MainActivity : ComponentActivity() {
                                     viewModel.setCurrentMonth(cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1)
                                 },
                                 onEditEntry = viewModel::updateEntry,
+                                onAdjustEntryCount = { entry, delta ->
+                                    val next = (entry.count + delta).coerceAtLeast(1)
+                                    viewModel.updateEntry(entry.copy(count = next))
+                                },
                                 onDeleteEntryWithUndo = handleDeleteWithUndo,
                                 onSaveReflection = viewModel::saveReflection,
                                 onAdjustGoalTarget = { goal, newTarget ->
@@ -577,6 +587,7 @@ class MainActivity : ComponentActivity() {
                                 onChangeReminder = viewModel::setReminder,
                                 onToggleStreakProtection = viewModel::setStreakProtectionEnabled,
                                 onAddCategory = viewModel::addCategory,
+                                onCreateCategory = viewModel::createCategory,
                                 onUpdateCategory = viewModel::updateCategory,
                                 onArchiveCategory = viewModel::archiveCategory,
                                 onUnarchiveCategory = viewModel::unarchiveCategory,

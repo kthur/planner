@@ -1,6 +1,7 @@
 package com.planner.tracker.ui.components
 
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -66,7 +67,9 @@ import com.planner.tracker.data.Goal
 import com.planner.tracker.domain.TimeUtils
 import com.planner.tracker.ui.theme.Accent
 import com.planner.tracker.util.LocationHelper
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
@@ -135,9 +138,13 @@ fun EntryEditDialog(
                     editLatitude = res.latitude
                     editLongitude = res.longitude
                     editLocationName = res.locationName ?: String.format(Locale.US, "%.4f, %.4f", res.latitude, res.longitude)
+                } else {
+                    Toast.makeText(context, "현재 위치를 가져오지 못했습니다.", Toast.LENGTH_SHORT).show()
                 }
                 isFetchingEditLoc = false
             }
+        } else {
+            Toast.makeText(context, "위치 권한이 거부되어 좌표를 가져올 수 없습니다.", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -157,15 +164,26 @@ fun EntryEditDialog(
 
     val galleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
         if (uri != null) {
-            val photosDir = File(context.filesDir, "photos").apply { if (!exists()) mkdirs() }
-            val finalFile = File(photosDir, "photo_${System.currentTimeMillis()}.jpg")
-            try {
-                context.contentResolver.openInputStream(uri)?.use { input ->
-                    FileOutputStream(finalFile).use { output -> input.copyTo(output) }
+            scope.launch {
+                val savedName = withContext(Dispatchers.IO) {
+                    val photosDir = File(context.filesDir, "photos").apply { if (!exists()) mkdirs() }
+                    val finalFile = File(photosDir, "photo_${System.currentTimeMillis()}.jpg")
+                    try {
+                        context.contentResolver.openInputStream(uri)?.use { input ->
+                            FileOutputStream(finalFile).use { output -> input.copyTo(output) }
+                        }
+                        finalFile.name
+                    } catch (_: Exception) {
+                        if (finalFile.exists()) finalFile.delete()
+                        null
+                    }
                 }
-                editPhotoUri = finalFile.name
-                newPhotosCreated.add(finalFile.name)
-            } catch (_: Exception) {
+                if (savedName != null) {
+                    editPhotoUri = savedName
+                    newPhotosCreated.add(savedName)
+                } else {
+                    Toast.makeText(context, "사진을 불러오지 못했습니다.", Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }
@@ -437,7 +455,14 @@ fun EntryEditDialog(
                             }
                         }
                     } else {
-                        editPhotoUri = null
+                        OutlinedButton(
+                            onClick = { showPhotoDialog = true },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.AddAPhoto, contentDescription = null)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("원본 사진 파일 없음 · 다시 첨부")
+                        }
                     }
                 } else {
                     OutlinedButton(onClick = { showPhotoDialog = true }, modifier = Modifier.fillMaxWidth()) {

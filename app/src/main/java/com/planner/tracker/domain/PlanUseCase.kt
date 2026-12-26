@@ -87,7 +87,20 @@ class PlanUseCase(
 
     suspend fun carryOverToDate(item: PlanItem, targetDateMs: Long) {
         val dayStart = Repository.getDayRange(targetDateMs).first
-        planItemDao.update(item.copy(date = dayStart, status = "PENDING", linkedEntryId = null))
+        val shiftedStart = item.scheduledStartTime?.let { TimeUtils.bindTimeToDate(dayStart, it) }
+        val shiftedEnd = if (item.scheduledStartTime != null && item.scheduledEndTime != null && shiftedStart != null) {
+            val durMs = (item.scheduledEndTime - item.scheduledStartTime).coerceAtLeast(0L)
+            shiftedStart + durMs
+        } else null
+        planItemDao.update(
+            item.copy(
+                date = dayStart,
+                scheduledStartTime = shiftedStart,
+                scheduledEndTime = shiftedEnd,
+                status = "PENDING",
+                linkedEntryId = null
+            )
+        )
     }
 
     suspend fun toggleDoneManual(item: PlanItem) {
