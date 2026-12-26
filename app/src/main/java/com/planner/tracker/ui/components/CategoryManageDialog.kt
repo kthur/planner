@@ -50,22 +50,135 @@ import com.planner.tracker.data.CategoryEntity
 import com.planner.tracker.ui.theme.Accent
 import com.planner.tracker.ui.theme.categoryColorFromHex
 
-private val presetColors = listOf(
+internal val categoryPresetColors = listOf(
     "FF4CAF50", "FF2196F3", "FFFF9800", "FF9C27B0", "FFF44336", "FF00BCD4",
     "FFFF5722", "FF607D8B", "FF795548", "FF009688", "FFE91E63", "FF3F51B5"
 )
 
-data class CategoryPreset(val name: String, val colorHex: String)
+data class CategoryPreset(val name: String, val colorHex: String, val entryType: String = "DURATION")
 
-private val presets = listOf(
-    CategoryPreset("Health", "FF4CAF50"),
-    CategoryPreset("Mind", "FF2196F3"),
-    CategoryPreset("Family", "FFFF9800"),
-    CategoryPreset("Language", "FF9C27B0"),
-    CategoryPreset("Finance", "FFF44336"),
-    CategoryPreset("Technology", "FF00BCD4"),
-    CategoryPreset("Notes", "FF795548")
+internal val koreanCategoryPresets = listOf(
+    CategoryPreset("공부", "FF3F51B5"),
+    CategoryPreset("업무", "FF607D8B"),
+    CategoryPreset("취미", "FFE91E63"),
+    CategoryPreset("산책", "FF4CAF50"),
+    CategoryPreset("명상", "FF009688"),
+    CategoryPreset("수면", "FF2196F3"),
+    CategoryPreset("식사", "FFFF9800"),
+    CategoryPreset("집안일", "FF795548"),
+    CategoryPreset("육아", "FFFF5722"),
+    CategoryPreset("모임", "FFE91E63"),
+    CategoryPreset("사이드프로젝트", "FF00BCD4"),
+    CategoryPreset("쇼핑", "FF9C27B0"),
+    CategoryPreset("여행", "FF009688"),
+    CategoryPreset("메모", "FF795548", "EVENT")
 )
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun QuickAddCategoryDialog(
+    existingCategories: List<CategoryEntity>,
+    onDismiss: () -> Unit,
+    onConfirm: (displayName: String, colorHex: String, entryType: String) -> Unit
+) {
+    var displayName by remember { mutableStateOf("") }
+    var colorHex by remember { mutableStateOf(categoryPresetColors.first()) }
+    var entryType by remember { mutableStateOf("DURATION") }
+
+    val existingNames = remember(existingCategories) {
+        existingCategories.filter { !it.isArchived }.map { it.displayName.lowercase() }.toSet()
+    }
+    val suggestedPresets = remember(existingNames) {
+        koreanCategoryPresets.filter { it.name.lowercase() !in existingNames }
+    }
+    val isDuplicate = displayName.trim().lowercase() in existingNames
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("새 카테고리 추가") },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                if (suggestedPresets.isNotEmpty()) {
+                    Text("추천 카테고리", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    Spacer(Modifier.height(6.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        suggestedPresets.forEach { preset ->
+                            val selected = displayName == preset.name && colorHex == preset.colorHex
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant)
+                                    .clickable {
+                                        displayName = preset.name
+                                        colorHex = preset.colorHex
+                                        entryType = preset.entryType
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(Modifier.size(8.dp).clip(CircleShape).background(categoryColorFromHex(preset.colorHex)))
+                                Spacer(Modifier.size(5.dp))
+                                Text(preset.name, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                }
+                OutlinedTextField(
+                    value = displayName,
+                    onValueChange = { displayName = it },
+                    label = { Text("카테고리 이름 (직접 입력 가능)") },
+                    isError = isDuplicate,
+                    supportingText = if (isDuplicate) {
+                        { Text("이미 있는 카테고리입니다. 저장 시 기존 항목이 선택됩니다.") }
+                    } else null,
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
+                )
+                Spacer(Modifier.height(8.dp))
+                Text("색상", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                Spacer(Modifier.height(4.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    categoryPresetColors.forEach { hex ->
+                        val isSelected = hex == colorHex
+                        IconButton(onClick = { colorHex = hex }, modifier = Modifier.size(32.dp)) {
+                            Box(
+                                modifier = Modifier.size(if (isSelected) 26.dp else 22.dp).clip(CircleShape).background(categoryColorFromHex(hex)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (isSelected) Icon(Icons.Default.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Text("기록 방식", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                Spacer(Modifier.height(4.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("DURATION" to "⏱ 시간", "COUNT" to "# 횟수", "BOTH" to "⏱/# 둘 다").forEach { (type, label) ->
+                        val isSelected = entryType == type
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant)
+                                .clickable { entryType = type }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(label, style = MaterialTheme.typography.bodySmall, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = displayName.isNotBlank(),
+                onClick = { onConfirm(displayName.trim(), colorHex, entryType) }
+            ) { Text("추가") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } }
+    )
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -83,12 +196,12 @@ fun CategoryManageDialog(
 
     var editTarget by remember { mutableStateOf<CategoryEntity?>(null) }
     var editDisplay by remember { mutableStateOf("") }
-    var editColor by remember { mutableStateOf(presetColors.first()) }
+    var editColor by remember { mutableStateOf(categoryPresetColors.first()) }
     var editEntryType by remember { mutableStateOf("DURATION") }
     var isAdding by remember { mutableStateOf(false) }
 
     fun startAdd() {
-        isAdding = true; editTarget = null; editDisplay = ""; editColor = presetColors.first(); editEntryType = "DURATION"
+        isAdding = true; editTarget = null; editDisplay = ""; editColor = categoryPresetColors.first(); editEntryType = "DURATION"
     }
 
     fun startEdit(cat: CategoryEntity) {
@@ -163,26 +276,34 @@ fun CategoryManageDialog(
                 Spacer(Modifier.height(12.dp))
                 if (editTarget != null || isAdding) {
                     if (isAdding) {
-                        Text("프리셋 선택", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                        Spacer(Modifier.height(4.dp))
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            presets.forEach { preset ->
-                                val isSelected = editDisplay == preset.name && editColor == preset.colorHex
-                                Row(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .background(if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant)
-                                        .clickable { editDisplay = preset.name; editColor = preset.colorHex }
-                                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Box(Modifier.size(8.dp).clip(CircleShape).background(categoryColorFromHex(preset.colorHex)))
-                                    Spacer(Modifier.size(5.dp))
-                                    Text(preset.name, style = MaterialTheme.typography.bodySmall)
+                        val existingNames = activeCategories.map { it.displayName.lowercase() }.toSet()
+                        val filteredPresets = koreanCategoryPresets.filter { it.name.lowercase() !in existingNames }
+                        if (filteredPresets.isNotEmpty()) {
+                            Text("추천 카테고리", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                            Spacer(Modifier.height(4.dp))
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                filteredPresets.forEach { preset ->
+                                    val isSelected = editDisplay == preset.name && editColor == preset.colorHex
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .background(if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant)
+                                            .clickable {
+                                                editDisplay = preset.name
+                                                editColor = preset.colorHex
+                                                editEntryType = preset.entryType
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(Modifier.size(8.dp).clip(CircleShape).background(categoryColorFromHex(preset.colorHex)))
+                                        Spacer(Modifier.size(5.dp))
+                                        Text(preset.name, style = MaterialTheme.typography.bodySmall)
+                                    }
                                 }
                             }
+                            Spacer(Modifier.height(8.dp))
                         }
-                        Spacer(Modifier.height(8.dp))
                     }
                     OutlinedTextField(
                         value = editDisplay,
@@ -193,7 +314,7 @@ fun CategoryManageDialog(
                     )
                     Spacer(Modifier.height(8.dp))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        presetColors.forEach { hex ->
+                        categoryPresetColors.forEach { hex ->
                             val isSelected = hex == editColor
                             IconButton(onClick = { editColor = hex }, modifier = Modifier.size(32.dp)) {
                                 Box(

@@ -64,6 +64,7 @@ import com.planner.tracker.domain.GoalProgress
 import com.planner.tracker.domain.PaceStatus
 import com.planner.tracker.domain.TimeUtils
 import com.planner.tracker.ui.components.CategorySelector
+import com.planner.tracker.ui.components.QuickAddCategoryDialog
 import com.planner.tracker.ui.components.DatePickerDialogScreen
 import com.planner.tracker.ui.theme.Accent
 import com.planner.tracker.ui.theme.categoryColorFromHex
@@ -110,7 +111,8 @@ fun GoalsScreen(
     onAddGoalToTodayPlan: (Goal) -> Unit,
     onStartTimerForGoal: (Goal) -> Unit,
     onQuickIncrementCount: (Goal) -> Unit,
-    onShareGoalToGroup: (Goal) -> Unit
+    onShareGoalToGroup: (Goal) -> Unit,
+    onAddCategory: ((displayName: String, colorHex: String, entryType: String) -> String)? = null
 ) {
     val categoryMap = remember(categories) { categories.associateBy { it.name } }
     var selectedFilter by remember { mutableStateOf("ALL") }
@@ -132,6 +134,7 @@ fun GoalsScreen(
         GoalFormDialog(
             existing = editTarget,
             categories = activeCategories.ifEmpty { categories },
+            onAddCategory = onAddCategory,
             onDismiss = { showForm = false; editTarget = null },
             onSave = { cat, title, pType, tMin, tCnt, deadline, autoComplete, sDate, eDate ->
                 onSaveGoal(editTarget, cat, title, pType, tMin, tCnt, deadline, autoComplete, sDate, eDate)
@@ -408,6 +411,7 @@ private fun GoalItemCard(
 private fun GoalFormDialog(
     existing: Goal?,
     categories: List<CategoryEntity>,
+    onAddCategory: ((displayName: String, colorHex: String, entryType: String) -> String)? = null,
     onDismiss: () -> Unit,
     onSave: (
         category: String,
@@ -432,7 +436,19 @@ private fun GoalFormDialog(
     var customEnd by remember { mutableLongStateOf(existing?.endDate?.takeIf { it > 0L } ?: (System.currentTimeMillis() + 7 * 86_400_000L)) }
     var showStartPicker by remember { mutableStateOf(false) }
     var showEndPicker by remember { mutableStateOf(false) }
+    var showAddCategoryDialog by remember { mutableStateOf(false) }
     val dateFmt = remember { SimpleDateFormat("yyyy.MM.dd", Locale.KOREA) }
+
+    if (showAddCategoryDialog && onAddCategory != null) {
+        QuickAddCategoryDialog(
+            existingCategories = categories,
+            onDismiss = { showAddCategoryDialog = false },
+            onConfirm = { display, hex, type ->
+                category = onAddCategory(display, hex, type)
+                showAddCategoryDialog = false
+            }
+        )
+    }
 
     if (showStartPicker) {
         DatePickerDialogScreen(customStart, { customStart = it; if (customEnd < it) customEnd = it; showStartPicker = false }, { showStartPicker = false })
@@ -453,7 +469,14 @@ private fun GoalFormDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                CategorySelector(categories = categories, selected = category, onSelect = { category = it })
+                CategorySelector(
+                    categories = categories,
+                    selected = category,
+                    onSelect = { category = it },
+                    onAddClick = if (onAddCategory != null) {
+                        { showAddCategoryDialog = true }
+                    } else null
+                )
                 Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("DAILY" to "일간", "WEEKLY" to "주간", "MONTHLY" to "월간", "CUSTOM" to "기한").forEach { (key, label) ->
                         FilterChip(selected = periodType == key, onClick = { periodType = key }, label = { Text(label) })

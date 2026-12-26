@@ -65,6 +65,7 @@ import com.planner.tracker.data.Template
 import com.planner.tracker.domain.GoalProgress
 import com.planner.tracker.domain.TimeUtils
 import com.planner.tracker.ui.components.CategorySelector
+import com.planner.tracker.ui.components.QuickAddCategoryDialog
 import com.planner.tracker.ui.components.EntryCard
 import com.planner.tracker.ui.components.EntryEditDialog
 import com.planner.tracker.ui.components.ShortTimerStopDialog
@@ -109,7 +110,8 @@ fun TodayScreen(
     onLocationClick: (Entry) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenGoals: () -> Unit,
-    onOpenQuickRecord: () -> Unit
+    onOpenQuickRecord: () -> Unit,
+    onAddCategory: ((displayName: String, colorHex: String, entryType: String) -> String)? = null
 ) {
     val categoryMap = remember(categories) { categories.associateBy { it.name } }
     val goalMap = remember(goals) { goals.associateBy { it.id } }
@@ -165,6 +167,7 @@ fun TodayScreen(
         AddPlanItemDialog(
             categories = activeCategories.ifEmpty { categories },
             goals = goals.filter { it.status == "ACTIVE" },
+            onAddCategory = onAddCategory,
             onDismiss = { showAddPlanDialog = false },
             onConfirm = { cat, title, min, gId ->
                 onAddPlanItem(cat, title, min, gId)
@@ -532,6 +535,7 @@ fun TodayScreen(
 private fun AddPlanItemDialog(
     categories: List<CategoryEntity>,
     goals: List<Goal>,
+    onAddCategory: ((displayName: String, colorHex: String, entryType: String) -> String)? = null,
     onDismiss: () -> Unit,
     onConfirm: (category: String, title: String, plannedMinutes: Int, goalId: Long?) -> Unit
 ) {
@@ -539,6 +543,18 @@ private fun AddPlanItemDialog(
     var title by remember { mutableStateOf("") }
     var minutes by remember { mutableStateOf("30") }
     var goalId by remember { mutableStateOf<Long?>(null) }
+    var showAddCategoryDialog by remember { mutableStateOf(false) }
+
+    if (showAddCategoryDialog && onAddCategory != null) {
+        QuickAddCategoryDialog(
+            existingCategories = categories,
+            onDismiss = { showAddCategoryDialog = false },
+            onConfirm = { display, hex, type ->
+                category = onAddCategory(display, hex, type)
+                showAddCategoryDialog = false
+            }
+        )
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -552,7 +568,14 @@ private fun AddPlanItemDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                CategorySelector(categories = categories, selected = category, onSelect = { category = it })
+                CategorySelector(
+                    categories = categories,
+                    selected = category,
+                    onSelect = { category = it },
+                    onAddClick = if (onAddCategory != null) {
+                        { showAddCategoryDialog = true }
+                    } else null
+                )
                 if (goals.isNotEmpty()) {
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),

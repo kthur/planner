@@ -269,6 +269,7 @@ class MainActivity : ComponentActivity() {
                                 viewModel.setPresetLocation(tmpl.latitude, tmpl.longitude, tmpl.locationName)
                             }
                         },
+                        onAddCategory = viewModel::createCategory,
                         onDismiss = {
                             showQuickRecord = false
                             quickRecordGoalId = null
@@ -462,7 +463,8 @@ class MainActivity : ComponentActivity() {
                                     quickRecordGoalId = null
                                     quickRecordCategory = null
                                     showQuickRecord = true
-                                }
+                                },
+                                onAddCategory = viewModel::createCategory
                             )
                         }
 
@@ -503,7 +505,8 @@ class MainActivity : ComponentActivity() {
                                     viewModel.publishGoalToGroup(goal) { _, msg ->
                                         Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
                                     }
-                                }
+                                },
+                                onAddCategory = viewModel::createCategory
                             )
                         }
 
