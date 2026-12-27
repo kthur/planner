@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -23,12 +24,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AddAPhoto
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AddAPhoto
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -52,7 +53,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -65,7 +65,9 @@ import com.planner.tracker.data.CategoryEntity
 import com.planner.tracker.data.Entry
 import com.planner.tracker.data.Goal
 import com.planner.tracker.domain.TimeUtils
-import com.planner.tracker.ui.theme.Accent
+import com.planner.tracker.ui.theme.PlannerRadius
+import com.planner.tracker.ui.theme.PlannerTheme
+import com.planner.tracker.ui.theme.tabular
 import com.planner.tracker.util.LocationHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -118,6 +120,7 @@ fun EntryEditDialog(
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val colors = PlannerTheme.colors
     var editPhotoUri by remember(entry) { mutableStateOf(entry.photoUri) }
     var editLatitude by remember(entry) { mutableStateOf(entry.latitude) }
     var editLongitude by remember(entry) { mutableStateOf(entry.longitude) }
@@ -252,7 +255,9 @@ fun EntryEditDialog(
 
     AlertDialog(
         onDismissRequest = dismissAction,
-        title = { Text("항목 수정") },
+        shape = RoundedCornerShape(PlannerRadius.sheet),
+        containerColor = colors.card,
+        title = { Text("항목 수정", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                 Text("카테고리 변경", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
@@ -292,7 +297,7 @@ fun EntryEditDialog(
                         OutlinedButton(onClick = { showEditStartTimePicker = true }, modifier = Modifier.width(180.dp)) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text("발생 시간", style = MaterialTheme.typography.bodySmall)
-                                Text(timeFormat.format(Date(editStartTime)), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Accent)
+                                Text(timeFormat.format(Date(editStartTime)), style = MaterialTheme.typography.titleMedium.tabular(), fontWeight = FontWeight.Bold, color = colors.primary)
                             }
                         }
                     }
@@ -302,12 +307,12 @@ fun EntryEditDialog(
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(onClick = { if (editCount > 1) editCount-- }) {
-                            Icon(Icons.Default.Remove, contentDescription = "횟수 감소", tint = Accent)
+                        IconButton(onClick = { if (editCount > 1) editCount-- }, modifier = Modifier.size(48.dp)) {
+                            Icon(Icons.Rounded.Remove, contentDescription = "횟수 감소", tint = colors.textSecondary)
                         }
-                        Text("${editCount}회", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Accent, modifier = Modifier.padding(horizontal = 16.dp))
-                        IconButton(onClick = { editCount++ }) {
-                            Icon(Icons.Default.Add, contentDescription = "횟수 증가", tint = Accent)
+                        Text("${editCount}회", style = MaterialTheme.typography.headlineSmall.tabular(), fontWeight = FontWeight.Bold, color = colors.primary, modifier = Modifier.padding(horizontal = 16.dp))
+                        IconButton(onClick = { editCount++ }, modifier = Modifier.size(48.dp)) {
+                            Icon(Icons.Rounded.Add, contentDescription = "횟수 증가", tint = colors.primary)
                         }
                     }
                 } else if (hasStartEndRange) {
@@ -319,13 +324,13 @@ fun EntryEditDialog(
                         OutlinedButton(onClick = { showEditStartTimePicker = true }, modifier = Modifier.weight(1f)) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text("시작", style = MaterialTheme.typography.bodySmall)
-                                Text(timeFormat.format(Date(editStartTime)), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Accent)
+                                Text(timeFormat.format(Date(editStartTime)), style = MaterialTheme.typography.titleMedium.tabular(), fontWeight = FontWeight.Bold, color = colors.primary)
                             }
                         }
                         OutlinedButton(onClick = { showEditEndTimePicker = true }, modifier = Modifier.weight(1f)) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(if (rangeResult?.crossedMidnight == true) "종료 (+1일)" else "종료", style = MaterialTheme.typography.bodySmall)
-                                Text(timeFormat.format(Date(editEndTime)), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Accent)
+                                Text(timeFormat.format(Date(editEndTime)), style = MaterialTheme.typography.titleMedium.tabular(), fontWeight = FontWeight.Bold, color = colors.primary)
                             }
                         }
                     }
@@ -335,13 +340,13 @@ fun EntryEditDialog(
                                 text = "총 ${TimeUtils.formatDurationMinutes(rangeResult.durationMinutes)}" +
                                     if (rangeResult.crossedMidnight) " · 자정 경과 (+1일 적용)" else "",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = if (rangeResult.crossedMidnight) Color(0xFFFFB74D) else MaterialTheme.colorScheme.onSurfaceVariant
+                                color = if (rangeResult.crossedMidnight) colors.warning else colors.textSecondary
                             )
                         } else if (rangeTouched) {
                             Text(
                                 text = "시작 시간과 종료 시간이 같습니다.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error
+                                color = colors.danger
                             )
                         }
                     }
@@ -400,15 +405,15 @@ fun EntryEditDialog(
                                 }
                             }
                         ) {
-                            Icon(Icons.Default.LocationOn, contentDescription = null, tint = Color(0xFF4CAF50))
+                            Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = colors.success)
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(if (isFetchingEditLoc) "가져오는 중..." else "현재 위치")
                         }
                         if (!editLocationName.isNullOrBlank() || editLatitude != null) {
                             IconButton(onClick = {
                                 editLatitude = null; editLongitude = null; editLocationName = null
-                            }) {
-                                Icon(Icons.Default.Close, contentDescription = "위치 삭제")
+                            }, modifier = Modifier.size(48.dp)) {
+                                Icon(Icons.Rounded.Close, contentDescription = "위치 삭제")
                             }
                         }
                     }
@@ -449,9 +454,10 @@ fun EntryEditDialog(
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
                                     .padding(8.dp)
-                                    .background(Color.Black.copy(alpha = 0.5f), CircleShape)
+                                    .size(48.dp)
+                                    .background(colors.scrim, CircleShape)
                             ) {
-                                Icon(Icons.Default.Delete, contentDescription = "사진 삭제", tint = Color.White)
+                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "사진 삭제", tint = colors.white)
                             }
                         }
                     } else {
@@ -459,14 +465,14 @@ fun EntryEditDialog(
                             onClick = { showPhotoDialog = true },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(Icons.Default.AddAPhoto, contentDescription = null)
+                            Icon(Icons.Rounded.AddAPhoto, contentDescription = null)
                             Spacer(modifier = Modifier.width(8.dp))
                             Text("원본 사진 파일 없음 · 다시 첨부")
                         }
                     }
                 } else {
                     OutlinedButton(onClick = { showPhotoDialog = true }, modifier = Modifier.fillMaxWidth()) {
-                        Icon(Icons.Default.AddAPhoto, contentDescription = null)
+                        Icon(Icons.Rounded.AddAPhoto, contentDescription = null)
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("사진 추가")
                     }
@@ -541,6 +547,6 @@ fun EntryEditDialog(
                 }
             ) { Text("저장") }
         },
-        dismissButton = { TextButton(onClick = dismissAction) { Text("취소") } }
+        dismissButton = { TextButton(onClick = dismissAction) { Text("취소", color = colors.textSecondary) } }
     )
 }

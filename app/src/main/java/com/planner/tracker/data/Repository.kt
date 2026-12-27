@@ -60,6 +60,8 @@ class Repository(
 
     fun getNonArchivedGoals(): Flow<List<Goal>> = goalDao.getNonArchivedGoals()
 
+    fun getArchivedGoals(): Flow<List<Goal>> = goalDao.getArchivedGoals()
+
     suspend fun getActiveGoalsOnce(): List<Goal> = goalDao.getActiveGoalsOnce()
 
     fun getGoalsOverlappingRange(rangeStart: Long, rangeEnd: Long, yearMonth: String): Flow<List<Goal>> =
@@ -75,6 +77,8 @@ class Repository(
     suspend fun upsertGoal(goal: Goal): Long = goalDao.upsert(goal)
 
     suspend fun archiveGoal(id: Long) = goalDao.archiveById(id)
+
+    suspend fun unarchiveGoal(id: Long) = goalDao.unarchiveById(id)
 
     suspend fun deleteGoal(id: Long) {
         entryDao.clearGoalId(id)

@@ -3,50 +3,67 @@ package com.planner.tracker.ui.components
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.Numbers
+import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Tag
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.planner.tracker.data.CategoryEntity
 import com.planner.tracker.data.Entry
 import com.planner.tracker.domain.TimeUtils
-import com.planner.tracker.ui.theme.Accent
+import com.planner.tracker.ui.components.design.StatusBadge
+import com.planner.tracker.ui.theme.PlannerMotion
+import com.planner.tracker.ui.theme.PlannerRadius
+import com.planner.tracker.ui.theme.PlannerTheme
 import com.planner.tracker.ui.theme.categoryColorFromHex
+import com.planner.tracker.ui.theme.tabular
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -67,251 +84,333 @@ fun EntryCard(
     onLocationClick: ((Entry) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val colors = PlannerTheme.colors
+    val haptic = LocalHapticFeedback.current
     val cat = categoryInfo[entry.category]
     val displayName = cat?.displayName ?: entry.category
-    val color = if (cat != null) categoryColorFromHex(cat.colorHex) else Accent
+    val catColor = if (cat != null) categoryColorFromHex(cat.colorHex) else colors.primary
     val timeFormat = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
     val isCount = entry.entryType == "COUNT" || (entry.entryType != "EVENT" && entry.count > 0 && entry.effectiveDurationSeconds == 0)
     val isEvent = entry.entryType == "EVENT"
+    var showFullPhoto by remember { mutableStateOf(false) }
 
-    val typeLabel = when {
-        isCount -> "#"
-        isEvent -> "📍"
-        else -> "⏱"
-    }
-    val typeBg = when {
-        isCount -> color.copy(alpha = 0.08f)
-        isEvent -> Color(0xFFFFF3E0).copy(alpha = 0.15f)
-        else -> color.copy(alpha = 0.05f)
+    val typeIcon = when {
+        isCount -> Icons.Rounded.Tag
+        isEvent -> Icons.Rounded.LocationOn
+        else -> Icons.Rounded.Schedule
     }
 
-    Card(
+    val shape = RoundedCornerShape(PlannerRadius.card)
+    val borderColor = if (isSelected) catColor.copy(alpha = 0.7f) else colors.hairline
+    val bgColor = if (isSelected) colors.cardElevated else colors.card
+
+    if (showFullPhoto && !entry.photoUri.isNullOrEmpty()) {
+        val context = LocalContext.current
+        val photoFile = remember(entry.photoUri) { File(File(context.filesDir, "photos"), entry.photoUri) }
+        if (photoFile.exists()) {
+            Dialog(
+                onDismissRequest = { showFullPhoto = false },
+                properties = DialogProperties(usePlatformDefaultWidth = false)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(colors.scrim.copy(alpha = 0.94f))
+                        .clickable { showFullPhoto = false }
+                ) {
+                    AsyncImage(
+                        model = photoFile,
+                        contentDescription = "첨부 사진 전체 보기",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize().padding(16.dp)
+                    )
+                    IconButton(
+                        onClick = { showFullPhoto = false },
+                        modifier = Modifier.align(Alignment.TopEnd).padding(16.dp).size(48.dp)
+                    ) {
+                        Icon(Icons.Rounded.Close, contentDescription = "닫기", tint = colors.white)
+                    }
+                }
+            }
+        }
+    }
+
+    Surface(
         modifier = modifier
             .fillMaxWidth()
+            .animateContentSize(animationSpec = PlannerMotion.gentleSpring())
+            .clip(shape)
             .let { if (onToggleSelect != null) it.clickable { onToggleSelect() } else it },
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (isSelected) color.copy(alpha = 0.15f)
-            else if (isCount) color.copy(alpha = 0.06f)
-            else MaterialTheme.colorScheme.surfaceVariant
-        )
+        shape = shape,
+        color = bgColor,
+        border = BorderStroke(if (isSelected) 1.5.dp else 1.dp, borderColor)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .width(4.dp)
-                    .height(40.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(color)
-            )
-            Spacer(modifier = Modifier.width(8.dp))
+        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // Sleek left category accent bar
+                Box(
+                    modifier = Modifier
+                        .width(3.5.dp)
+                        .height(38.dp)
+                        .clip(RoundedCornerShape(PlannerRadius.pill))
+                        .background(catColor)
+                )
+                Spacer(modifier = Modifier.width(12.dp))
 
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(typeBg)
-                            .padding(horizontal = 4.dp, vertical = 1.dp)
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text(text = typeLabel, fontSize = 10.sp, color = color, fontWeight = FontWeight.Bold)
-                    }
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(text = displayName, color = color, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                    if (isSpillover) {
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(Color(0xFF9C27B0).copy(alpha = 0.18f))
-                                .padding(horizontal = 5.dp, vertical = 1.dp)
-                        ) {
-                            Text("전날 이어짐", fontSize = 10.sp, color = Color(0xFFCE93D8))
+                        Icon(
+                            imageVector = typeIcon,
+                            contentDescription = null,
+                            tint = catColor,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = displayName,
+                            color = colors.textPrimary,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (isSpillover) {
+                            StatusBadge(label = "전날 이어짐", tint = colors.spillover)
                         }
                     }
-                    if (!goalTitle.isNullOrBlank()) {
-                        Spacer(modifier = Modifier.width(6.dp))
+
+                    val timeLine = when {
+                        isEvent && entry.startTime > 0L -> timeFormat.format(Date(entry.startTime))
+                        entry.startTime > 0L && entry.endTime > 0L -> {
+                            val crossed = !TimeUtils.isSameDay(entry.startTime, entry.endTime)
+                            val suffix = if (crossed) " (+1일)" else ""
+                            "${timeFormat.format(Date(entry.startTime))} – ${timeFormat.format(Date(entry.endTime))}$suffix"
+                        }
+                        else -> null
+                    }
+                    if (timeLine != null) {
                         Text(
-                            text = "🎯 $goalTitle",
-                            fontSize = 10.sp,
-                            color = MaterialTheme.colorScheme.primary,
+                            text = timeLine,
+                            color = colors.textSecondary,
+                            style = MaterialTheme.typography.bodySmall.tabular(),
                             maxLines = 1
                         )
                     }
-                }
-                if (isEvent && entry.startTime > 0L) {
-                    Text(
-                        text = timeFormat.format(Date(entry.startTime)),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontSize = 11.sp
-                    )
-                } else if (entry.startTime > 0 && entry.endTime > 0) {
-                    val crossed = !TimeUtils.isSameDay(entry.startTime, entry.endTime)
-                    val endSuffix = if (crossed) " (+1일)" else ""
-                    Text(
-                        text = "${timeFormat.format(Date(entry.startTime))} - ${timeFormat.format(Date(entry.endTime))}$endSuffix",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontSize = 11.sp
-                    )
-                }
-                if (entry.note.isNotBlank()) {
-                    Text(
-                        text = entry.note,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontSize = 12.sp,
-                        maxLines = if (isSelected) 4 else 1
-                    )
-                }
-                val hasGps = entry.latitude != null && entry.longitude != null
-                val locationDisplay = entry.locationName?.takeIf { it.isNotBlank() }
-                    ?: if (hasGps) String.format(Locale.US, "%.4f, %.4f", entry.latitude, entry.longitude) else null
-                if (locationDisplay != null) {
-                    val context = LocalContext.current
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .clickable {
-                                if (hasGps && onLocationClick != null) {
-                                    onLocationClick(entry)
-                                } else {
-                                    val uriStr = if (hasGps) {
-                                        "geo:${entry.latitude},${entry.longitude}?q=${entry.latitude},${entry.longitude}(${Uri.encode(locationDisplay)})"
+
+                    if (!goalTitle.isNullOrBlank()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Flag,
+                                contentDescription = null,
+                                tint = colors.primary,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                text = goalTitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    if (entry.note.isNotBlank()) {
+                        Text(
+                            text = entry.note,
+                            color = colors.textSecondary,
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = if (isSelected) 6 else 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    val hasGps = entry.latitude != null && entry.longitude != null
+                    val locationDisplay = entry.locationName?.takeIf { it.isNotBlank() }
+                        ?: if (hasGps) String.format(Locale.US, "%.4f, %.4f", entry.latitude, entry.longitude) else null
+                    if (locationDisplay != null) {
+                        val context = LocalContext.current
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable {
+                                    if (hasGps && onLocationClick != null) {
+                                        onLocationClick(entry)
                                     } else {
-                                        "geo:0,0?q=${Uri.encode(locationDisplay)}"
-                                    }
-                                    try {
-                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uriStr)))
-                                    } catch (_: Exception) {
-                                        Toast.makeText(context, "지도 앱을 열 수 없습니다", Toast.LENGTH_SHORT).show()
+                                        val uriStr = if (hasGps) {
+                                            "geo:${entry.latitude},${entry.longitude}?q=${entry.latitude},${entry.longitude}(${Uri.encode(locationDisplay)})"
+                                        } else {
+                                            "geo:0,0?q=${Uri.encode(locationDisplay)}"
+                                        }
+                                        try {
+                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uriStr)))
+                                        } catch (_: Exception) {
+                                            Toast.makeText(context, "지도 앱을 열 수 없습니다", Toast.LENGTH_SHORT).show()
+                                        }
                                     }
                                 }
-                            }
-                            .padding(vertical = 2.dp)
-                    ) {
-                        Icon(Icons.Default.LocationOn, contentDescription = "지도에서 보기", tint = Color(0xFF4CAF50), modifier = Modifier.size(12.dp))
-                        Spacer(modifier = Modifier.width(2.dp))
-                        Text(text = locationDisplay, color = Color(0xFF4CAF50), style = MaterialTheme.typography.bodySmall, fontSize = 11.sp, maxLines = 1)
-                    }
-                }
-                if (isSelected && (onEdit != null || onDelete != null)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (onEdit != null) {
-                            TextButton(
-                                onClick = onEdit,
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                            ) {
-                                Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(14.dp), tint = Accent)
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("수정", fontSize = 12.sp, color = Accent)
-                            }
-                        }
-                        if (onDelete != null) {
-                            TextButton(
-                                onClick = onDelete,
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                            ) {
-                                Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.error)
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("삭제", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
-                            }
+                                .padding(vertical = 2.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.LocationOn,
+                                contentDescription = "지도에서 보기",
+                                tint = colors.success,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text(
+                                text = locationDisplay,
+                                color = colors.success,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
 
-                if (isSelected && !entry.photoUri.isNullOrEmpty()) {
+                Spacer(modifier = Modifier.width(8.dp))
+
+                if (!isSelected && !entry.photoUri.isNullOrEmpty()) {
                     val context = LocalContext.current
                     val photoFile = remember(entry.photoUri) {
                         File(File(context.filesDir, "photos"), entry.photoUri)
                     }
                     if (photoFile.exists()) {
-                        Spacer(modifier = Modifier.height(8.dp))
                         AsyncImage(
                             model = photoFile,
                             contentDescription = "첨부 사진",
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .height(150.dp)
-                                .clip(RoundedCornerShape(8.dp)),
+                                .padding(end = 8.dp)
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { showFullPhoto = true },
                             contentScale = ContentScale.Crop
+                        )
+                    }
+                }
+
+                if (isCount) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (onDecrement != null) {
+                            IconButton(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onDecrement()
+                                },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(Icons.Rounded.Remove, contentDescription = "횟수 감소", tint = colors.textSecondary, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(PlannerRadius.badge))
+                                .background(colors.cardElevated)
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                text = "${entry.count}회",
+                                color = colors.textPrimary,
+                                style = MaterialTheme.typography.labelLarge.tabular(),
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        if (onIncrement != null) {
+                            IconButton(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onIncrement()
+                                },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = "횟수 증가", tint = colors.primary, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                } else if (isEvent) {
+                    StatusBadge(
+                        label = "체크",
+                        tint = colors.primary,
+                        icon = Icons.Rounded.Numbers
+                    )
+                } else {
+                    val label = TimeUtils.formatDurationSeconds(entry.effectiveDurationSeconds)
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(PlannerRadius.badge))
+                            .background(colors.cardElevated)
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = label,
+                            color = colors.textPrimary,
+                            style = MaterialTheme.typography.labelLarge.tabular(),
+                            fontWeight = FontWeight.Bold
                         )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.width(4.dp))
-
-            if (!isSelected && !entry.photoUri.isNullOrEmpty()) {
+            if (isSelected && !entry.photoUri.isNullOrEmpty()) {
                 val context = LocalContext.current
                 val photoFile = remember(entry.photoUri) {
                     File(File(context.filesDir, "photos"), entry.photoUri)
                 }
                 if (photoFile.exists()) {
+                    Spacer(modifier = Modifier.height(10.dp))
                     AsyncImage(
                         model = photoFile,
-                        contentDescription = "첨부 사진",
+                        contentDescription = "첨부 사진 확대 보기",
                         modifier = Modifier
-                            .padding(end = 6.dp)
-                            .size(38.dp)
-                            .clip(RoundedCornerShape(6.dp)),
+                            .fillMaxWidth()
+                            .height(168.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { showFullPhoto = true },
                         contentScale = ContentScale.Crop
                     )
                 }
             }
 
-            if (isCount) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (onDecrement != null) {
-                        IconButton(onClick = onDecrement, modifier = Modifier.size(28.dp)) {
-                            Icon(Icons.Default.Remove, contentDescription = "감소", tint = color, modifier = Modifier.size(16.dp))
+            if (isSelected && (onEdit != null || onDelete != null)) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (onEdit != null) {
+                        TextButton(
+                            onClick = onEdit,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp), tint = colors.primary)
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("수정", style = MaterialTheme.typography.labelMedium, color = colors.primary)
                         }
                     }
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(color.copy(alpha = 0.12f))
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
-                    ) {
-                        Text(text = "${entry.count}회", color = color, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                    }
-                    if (onIncrement != null) {
-                        IconButton(onClick = onIncrement, modifier = Modifier.size(28.dp)) {
-                            Icon(Icons.Default.Add, contentDescription = "증가", tint = color, modifier = Modifier.size(16.dp))
+                    if (onDelete != null) {
+                        TextButton(
+                            onClick = onDelete,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp), tint = colors.danger)
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("삭제", style = MaterialTheme.typography.labelMedium, color = colors.danger)
                         }
                     }
-                }
-            } else if (isEvent) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Accent.copy(alpha = 0.14f))
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                ) {
-                    Text(text = "체크", color = Accent, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                }
-            } else {
-                val sec = entry.effectiveDurationSeconds
-                val label = TimeUtils.formatDurationSeconds(sec)
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(color.copy(alpha = 0.10f))
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        text = label,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp
-                    )
                 }
             }
         }

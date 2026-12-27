@@ -7,6 +7,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -17,21 +18,23 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AddAPhoto
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.rounded.AddAPhoto
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -43,6 +46,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -59,11 +63,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -72,10 +76,14 @@ import com.planner.tracker.data.CategoryEntity
 import com.planner.tracker.data.Goal
 import com.planner.tracker.data.Template
 import com.planner.tracker.domain.TimeUtils
+import com.planner.tracker.ui.components.design.SegmentedPillBar
 import com.planner.tracker.ui.screens.LocationRow
-import com.planner.tracker.ui.theme.Accent
+import com.planner.tracker.ui.theme.PlannerRadius
+import com.planner.tracker.ui.theme.PlannerTheme
 import com.planner.tracker.util.LocationResult
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
@@ -85,8 +93,8 @@ import java.util.Locale
 
 enum class RecordMode(val label: String) {
     TIMER("타이머"),
-    DURATION("시간입력"),
-    RANGE("기간입력"),
+    DURATION("시간"),
+    RANGE("기간"),
     COUNT("횟수"),
     EVENT("이벤트")
 }
@@ -135,10 +143,13 @@ fun QuickRecordBottomSheet(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val colors = PlannerTheme.colors
+    val haptic = LocalHapticFeedback.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    var mode by remember(initialMode) { mutableStateOf(initialMode) }
-    var selectedCategory by remember(initialCategory) {
+    var modeName by rememberSaveable(initialMode) { mutableStateOf(initialMode.name) }
+    val mode = runCatching { RecordMode.valueOf(modeName) }.getOrDefault(initialMode)
+    var selectedCategory by rememberSaveable(initialCategory) {
         mutableStateOf(initialCategory ?: categories.firstOrNull()?.name.orEmpty())
     }
     LaunchedEffect(categories) {
@@ -146,29 +157,28 @@ fun QuickRecordBottomSheet(
             selectedCategory = categories.first().name
         }
     }
-    var selectedGoalId by remember(initialGoalId) { mutableStateOf(initialGoalId) }
+    var selectedGoalId by rememberSaveable(initialGoalId) { mutableStateOf(initialGoalId) }
 
-    var timerMinutes by remember { mutableStateOf("") }
-    var inputHours by remember { mutableStateOf("") }
-    var inputMinutes by remember { mutableStateOf("30") }
-    var inputCount by remember { mutableIntStateOf(1) }
-    var note by remember { mutableStateOf("") }
-    var photoUri by remember { mutableStateOf<String?>(null) }
-    var skipLocationOnce by remember { mutableStateOf(false) }
-    var expandDetails by remember { mutableStateOf(false) }
+    var timerMinutes by rememberSaveable { mutableStateOf("") }
+    var inputHours by rememberSaveable { mutableStateOf("") }
+    var inputMinutes by rememberSaveable { mutableStateOf("30") }
+    var inputCount by rememberSaveable { mutableIntStateOf(1) }
+    var note by rememberSaveable { mutableStateOf("") }
+    var photoUri by rememberSaveable { mutableStateOf<String?>(null) }
+    var skipLocationOnce by rememberSaveable { mutableStateOf(false) }
+    var expandDetails by rememberSaveable { mutableStateOf(false) }
     var showPhotoDialog by remember { mutableStateOf(false) }
     var showAddCategoryDialog by remember { mutableStateOf(false) }
     var showLocationRationale by remember { mutableStateOf(false) }
     var tempPhotoPath by rememberSaveable { mutableStateOf("") }
 
-    var startTimeMs by remember { mutableLongStateOf(TimeUtils.bindTimeToDate(selectedDate, System.currentTimeMillis() - 30 * 60_000L)) }
-    var endTimeMs by remember { mutableLongStateOf(TimeUtils.bindTimeToDate(selectedDate, System.currentTimeMillis())) }
-    var eventTimeMs by remember { mutableLongStateOf(TimeUtils.bindTimeToDate(selectedDate, System.currentTimeMillis())) }
+    var startTimeMs by rememberSaveable { mutableLongStateOf(TimeUtils.bindTimeToDate(selectedDate, System.currentTimeMillis() - 30 * 60_000L)) }
+    var endTimeMs by rememberSaveable { mutableLongStateOf(TimeUtils.bindTimeToDate(selectedDate, System.currentTimeMillis())) }
+    var eventTimeMs by rememberSaveable { mutableLongStateOf(TimeUtils.bindTimeToDate(selectedDate, System.currentTimeMillis())) }
     var showStartPicker by remember { mutableStateOf(false) }
     var showEndPicker by remember { mutableStateOf(false) }
     var showEventPicker by remember { mutableStateOf(false) }
 
-    // Bind time pickers whenever selectedDate changes so entries land on the intended date
     LaunchedEffect(selectedDate) {
         startTimeMs = TimeUtils.bindTimeToDate(selectedDate, startTimeMs)
         endTimeMs = TimeUtils.bindTimeToDate(selectedDate, endTimeMs)
@@ -205,7 +215,7 @@ fun QuickRecordBottomSheet(
     val galleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
         if (uri != null) {
             scope.launch {
-                val savedName = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val savedName = withContext(Dispatchers.IO) {
                     val dir = File(context.filesDir, "photos").apply { if (!exists()) mkdirs() }
                     val dest = File(dir, "photo_${System.currentTimeMillis()}.jpg")
                     runCatching {
@@ -226,13 +236,20 @@ fun QuickRecordBottomSheet(
     val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
     val dateFmt = remember { SimpleDateFormat("M월 d일 (E)", Locale.KOREA) }
 
+    val detailSummary = remember(note, photoUri, isGpsDefaultEnabled, skipLocationOnce, locationState) {
+        buildList {
+            if (note.isNotBlank()) add("메모")
+            if (!photoUri.isNullOrEmpty()) add("사진 1장")
+            if (isGpsDefaultEnabled && !skipLocationOnce && locationState != null) add("위치 포함")
+        }.joinToString(" · ")
+    }
+
     if (showAddCategoryDialog && onAddCategory != null) {
         QuickAddCategoryDialog(
             existingCategories = categories,
             onDismiss = { showAddCategoryDialog = false },
             onConfirm = { display, hex, type ->
-                val slug = onAddCategory(display, hex, type)
-                selectedCategory = slug
+                selectedCategory = onAddCategory(display, hex, type)
                 showAddCategoryDialog = false
             }
         )
@@ -241,16 +258,18 @@ fun QuickRecordBottomSheet(
     if (showLocationRationale) {
         AlertDialog(
             onDismissRequest = { showLocationRationale = false },
+            shape = RoundedCornerShape(PlannerRadius.sheet),
+            containerColor = colors.card,
             title = { Text("위치 권한 안내") },
             text = { Text("활동이 일어난 장소를 지도에 함께 기록하려면 위치 권한이 필요합니다. 언제든 설정에서 끌 수 있습니다.") },
             confirmButton = {
                 TextButton(onClick = {
                     showLocationRationale = false
                     locPermLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
-                }) { Text("권한 허용") }
+                }) { Text("권한 허용", color = colors.primary, fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
-                TextButton(onClick = { showLocationRationale = false }) { Text("나중에") }
+                TextButton(onClick = { showLocationRationale = false }) { Text("나중에", color = colors.textSecondary) }
             }
         )
     }
@@ -307,45 +326,43 @@ fun QuickRecordBottomSheet(
         }, { showEventPicker = false })
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = PlannerRadius.sheet, topEnd = PlannerRadius.sheet),
+        containerColor = colors.card
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .imePadding()
+                .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp)
+                .padding(bottom = 24.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("빠른 기록", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Text(dateFmt.format(Date(selectedDate)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("빠른 기록", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = colors.textPrimary)
+                Text(dateFmt.format(Date(selectedDate)), style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
             }
 
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(14.dp))
 
-            // Mode selector tabs
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                RecordMode.entries.forEach { item ->
-                    FilterChip(
-                        selected = mode == item,
-                        onClick = { mode = item },
-                        label = { Text(item.label) }
-                    )
-                }
-            }
+            SegmentedPillBar(
+                items = RecordMode.entries.map { it.label },
+                selectedIndex = mode.ordinal,
+                onSelect = { idx -> modeName = RecordMode.entries[idx].name }
+            )
 
-            // Recent Templates quick fill
             if (templates.isNotEmpty()) {
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(12.dp))
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     templates.take(6).forEach { tmpl ->
                         FilterChip(
@@ -355,11 +372,14 @@ fun QuickRecordBottomSheet(
                                 selectedGoalId = tmpl.goalId
                                 note = tmpl.note
                                 when (tmpl.entryType) {
-                                    "COUNT" -> { mode = RecordMode.COUNT; inputCount = tmpl.defaultCount.coerceAtLeast(1) }
-                                    "EVENT" -> mode = RecordMode.EVENT
+                                    "COUNT" -> {
+                                        modeName = RecordMode.COUNT.name
+                                        inputCount = tmpl.defaultCount.coerceAtLeast(1)
+                                    }
+                                    "EVENT" -> modeName = RecordMode.EVENT.name
                                     else -> {
                                         if (tmpl.durationMinutes > 0) {
-                                            mode = RecordMode.DURATION
+                                            modeName = RecordMode.DURATION.name
                                             inputHours = (tmpl.durationMinutes / 60).takeIf { it > 0 }?.toString().orEmpty()
                                             inputMinutes = (tmpl.durationMinutes % 60).toString()
                                         }
@@ -367,37 +387,36 @@ fun QuickRecordBottomSheet(
                                 }
                                 onUseTemplate(tmpl)
                             },
-                            label = { Text("⚡ ${tmpl.name}") }
+                            leadingIcon = { Icon(Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(16.dp), tint = colors.primary) },
+                            label = { Text(tmpl.name) }
                         )
                     }
                 }
             }
 
-            Spacer(Modifier.height(12.dp))
-
-            // Optional Goal linking
-            if (goals.isNotEmpty()) {
-                Text("목표 연결 (선택)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(4.dp))
+            if (goals.any { it.status == "ACTIVE" }) {
+                Spacer(Modifier.height(12.dp))
+                Text("목표 연결 (선택)", style = MaterialTheme.typography.labelMedium, color = colors.textSecondary)
+                Spacer(Modifier.height(6.dp))
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     FilterChip(selected = selectedGoalId == null, onClick = { selectedGoalId = null }, label = { Text("미연결") })
                     goals.filter { it.status == "ACTIVE" }.forEach { g ->
                         FilterChip(
                             selected = selectedGoalId == g.id,
                             onClick = { selectedGoalId = g.id; selectedCategory = g.category },
-                            label = { Text("🎯 ${g.displayTitle.ifBlank { g.category }}") }
+                            leadingIcon = { Icon(Icons.Rounded.Flag, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                            label = { Text(g.displayTitle.ifBlank { g.category }) }
                         )
                     }
                 }
-                Spacer(Modifier.height(10.dp))
             }
 
-            // Step 1: Category Selector
-            Text("카테고리", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(14.dp))
+            Text("카테고리", style = MaterialTheme.typography.labelMedium, color = colors.textSecondary)
+            Spacer(Modifier.height(8.dp))
             CategorySelector(
                 categories = categories,
                 selected = selectedCategory,
@@ -407,123 +426,59 @@ fun QuickRecordBottomSheet(
                 } else null
             )
 
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(16.dp))
+            RecordModeInputSection(
+                mode = mode,
+                timerMinutes = timerMinutes,
+                onTimerMinutesChange = { timerMinutes = it },
+                inputHours = inputHours,
+                onInputHoursChange = { inputHours = it },
+                inputMinutes = inputMinutes,
+                onInputMinutesChange = { inputMinutes = it },
+                startTimeMs = startTimeMs,
+                endTimeMs = endTimeMs,
+                eventTimeMs = eventTimeMs,
+                rangeResult = rangeResult,
+                timeFmt = timeFmt,
+                inputCount = inputCount,
+                onCountChange = { inputCount = it },
+                onShowStartPicker = { showStartPicker = true },
+                onShowEndPicker = { showEndPicker = true },
+                onShowEventPicker = { showEventPicker = true }
+            )
 
-            // Mode-specific primary input
-            when (mode) {
-                RecordMode.TIMER -> {
-                    OutlinedTextField(
-                        value = timerMinutes,
-                        onValueChange = { timerMinutes = it.filter { c -> c.isDigit() } },
-                        label = { Text("목표 알람 시간(분, 선택 · 비우면 스톱워치)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("15", "25", "45", "60").forEach { min ->
-                            FilterChip(selected = timerMinutes == min, onClick = { timerMinutes = min }, label = { Text("${min}분") })
-                        }
-                    }
-                }
-                RecordMode.DURATION -> {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = inputHours,
-                            onValueChange = { inputHours = it.filter { c -> c.isDigit() } },
-                            label = { Text("시간") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.weight(1f),
-                            singleLine = true
-                        )
-                        OutlinedTextField(
-                            value = inputMinutes,
-                            onValueChange = { inputMinutes = it.filter { c -> c.isDigit() } },
-                            label = { Text("분") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.weight(1f),
-                            singleLine = true
-                        )
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(15, 30, 60, 90).forEach { m ->
-                            FilterChip(
-                                selected = false,
-                                onClick = { inputHours = (m / 60).takeIf { it > 0 }?.toString().orEmpty(); inputMinutes = (m % 60).toString() },
-                                label = { Text(TimeUtils.formatDurationMinutes(m)) }
-                            )
-                        }
-                    }
-                }
-                RecordMode.RANGE -> {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { showStartPicker = true }, modifier = Modifier.weight(1f)) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("시작", style = MaterialTheme.typography.bodySmall)
-                                Text(timeFmt.format(Date(startTimeMs)), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Accent)
-                            }
-                        }
-                        OutlinedButton(onClick = { showEndPicker = true }, modifier = Modifier.weight(1f)) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(if (rangeResult.crossedMidnight) "종료 (+1일)" else "종료", style = MaterialTheme.typography.bodySmall)
-                                Text(timeFmt.format(Date(endTimeMs)), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Accent)
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    if (rangeResult.isValid) {
-                        Text(
-                            text = "총 ${TimeUtils.formatDurationMinutes(rangeResult.durationMinutes)}" +
-                                if (rangeResult.crossedMidnight) " · 자정 넘어 다음날로 계산 (+1일)" else "",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (rangeResult.crossedMidnight) Color(0xFFFFB74D) else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    } else {
-                        Text("시작 시간과 종료 시간이 같습니다.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                    }
-                }
-                RecordMode.COUNT -> {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        IconButton(onClick = { if (inputCount > 1) inputCount-- }) {
-                            Icon(Icons.Default.Remove, contentDescription = "감소", tint = Accent)
-                        }
-                        Text("${inputCount}회", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = Accent, modifier = Modifier.padding(horizontal = 24.dp))
-                        IconButton(onClick = { inputCount++ }) {
-                            Icon(Icons.Default.Add, contentDescription = "증가", tint = Accent)
-                        }
-                    }
-                }
-                RecordMode.EVENT -> {
-                    OutlinedButton(onClick = { showEventPicker = true }, modifier = Modifier.fillMaxWidth()) {
-                        Text("발생 시각: ${timeFmt.format(Date(eventTimeMs))}", fontWeight = FontWeight.Bold, color = Accent)
-                    }
-                }
-            }
+            Spacer(Modifier.height(12.dp))
 
-            Spacer(Modifier.height(10.dp))
-
-            // Step 2: Expandable optional details
-            Row(
+            Surface(
+                shape = RoundedCornerShape(PlannerRadius.innerItem),
+                color = colors.cardElevated.copy(alpha = 0.65f),
+                border = BorderStroke(1.dp, colors.hairline),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(PlannerRadius.innerItem))
                     .clickable { expandDetails = !expandDetails }
-                    .padding(vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("세부 정보 추가 (메모 · 사진 · 위치)", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Icon(if (expandDetails) Icons.Default.ExpandLess else Icons.Default.ExpandMore, contentDescription = null)
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("세부 정보 (메모 · 사진 · 위치)", style = MaterialTheme.typography.labelLarge, color = colors.textPrimary)
+                        if (!expandDetails && detailSummary.isNotEmpty()) {
+                            Text(detailSummary, style = MaterialTheme.typography.labelSmall, color = colors.primary)
+                        }
+                    }
+                    Icon(
+                        imageVector = if (expandDetails) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = if (expandDetails) "세부 정보 접기" else "세부 정보 펼치기",
+                        tint = colors.textSecondary
+                    )
+                }
             }
 
             AnimatedVisibility(visible = expandDetails) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
                         value = note,
                         onValueChange = { note = it },
@@ -548,25 +503,38 @@ fun QuickRecordBottomSheet(
                     if (!photoUri.isNullOrEmpty()) {
                         val file = remember(photoUri) { File(File(context.filesDir, "photos"), photoUri!!) }
                         if (file.exists()) {
-                            Box(modifier = Modifier.fillMaxWidth().height(120.dp).clip(RoundedCornerShape(8.dp))) {
-                                AsyncImage(model = file, contentDescription = "첨부 사진", modifier = Modifier.fillMaxWidth().height(120.dp), contentScale = ContentScale.Crop)
+                            Box(modifier = Modifier.fillMaxWidth().height(132.dp).clip(RoundedCornerShape(12.dp))) {
+                                AsyncImage(
+                                    model = file,
+                                    contentDescription = "첨부 사진",
+                                    modifier = Modifier.fillMaxWidth().height(132.dp),
+                                    contentScale = ContentScale.Crop
+                                )
                                 IconButton(
                                     onClick = { photoUri = null },
-                                    modifier = Modifier.align(Alignment.TopEnd).background(Color.Black.copy(alpha = 0.5f))
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(6.dp)
+                                        .size(48.dp)
+                                        .background(colors.scrim, CircleShape)
                                 ) {
-                                    Icon(Icons.Default.Close, contentDescription = "첨부 사진 삭제", tint = Color.White)
+                                    Icon(Icons.Rounded.Close, contentDescription = "첨부 사진 삭제", tint = colors.white)
                                 }
                             }
                         } else {
                             OutlinedButton(onClick = { showPhotoDialog = true }, modifier = Modifier.fillMaxWidth()) {
-                                Icon(Icons.Default.AddAPhoto, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Rounded.AddAPhoto, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text("사진 파일 없음 · 다시 첨부")
                             }
                         }
                     } else {
-                        OutlinedButton(onClick = { showPhotoDialog = true }, modifier = Modifier.fillMaxWidth()) {
-                            Icon(Icons.Default.AddAPhoto, contentDescription = null, modifier = Modifier.size(18.dp))
+                        OutlinedButton(
+                            onClick = { showPhotoDialog = true },
+                            shape = RoundedCornerShape(PlannerRadius.pill),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Rounded.AddAPhoto, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("사진 첨부")
                         }
@@ -574,7 +542,7 @@ fun QuickRecordBottomSheet(
                 }
             }
 
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(16.dp))
 
             val canSubmit = selectedCategory.isNotBlank() && when (mode) {
                 RecordMode.DURATION -> ((inputHours.toIntOrNull() ?: 0) * 60 + (inputMinutes.toIntOrNull() ?: 0)) > 0
@@ -586,6 +554,7 @@ fun QuickRecordBottomSheet(
             Button(
                 enabled = canSubmit,
                 onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     val catDisplay = categories.firstOrNull { it.name == selectedCategory }?.displayName ?: selectedCategory
                     when (mode) {
                         RecordMode.TIMER -> {
@@ -622,49 +591,21 @@ fun QuickRecordBottomSheet(
                     }
                     onDismiss()
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = Accent),
-                modifier = Modifier.fillMaxWidth().height(50.dp),
-                shape = RoundedCornerShape(12.dp)
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.primary,
+                    contentColor = colors.onPrimary
+                ),
+                modifier = Modifier.fillMaxWidth().height(54.dp),
+                shape = RoundedCornerShape(PlannerRadius.pill)
             ) {
                 if (mode == RecordMode.TIMER) {
-                    Icon(Icons.Default.PlayArrow, contentDescription = null)
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = null)
                     Spacer(Modifier.width(6.dp))
-                    Text("타이머 시작", fontWeight = FontWeight.Bold)
+                    Text("타이머 시작", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 } else {
-                    Text("기록 저장", fontWeight = FontWeight.Bold)
+                    Text("기록 저장", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 }
             }
         }
     }
-}
-
-@Composable
-fun ShortTimerStopDialog(
-    elapsedSeconds: Long,
-    onSaveExactSeconds: () -> Unit,
-    onSaveAsOneMinute: () -> Unit,
-    onKeepRunning: () -> Unit,
-    onDiscard: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onKeepRunning,
-        title = { Text("1분 미만 기록 (${elapsedSeconds}초)") },
-        text = { Text("짧은 활동이네요. 어떻게 저장할까요?") },
-        confirmButton = {
-            Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(onClick = onSaveExactSeconds, modifier = Modifier.fillMaxWidth()) {
-                    Text("${elapsedSeconds}초 그대로 저장", fontWeight = FontWeight.Bold, color = Accent)
-                }
-                TextButton(onClick = onSaveAsOneMinute, modifier = Modifier.fillMaxWidth()) {
-                    Text("1분으로 저장")
-                }
-                TextButton(onClick = onKeepRunning, modifier = Modifier.fillMaxWidth()) {
-                    Text("계속 측정하기")
-                }
-                TextButton(onClick = onDiscard, modifier = Modifier.fillMaxWidth()) {
-                    Text("저장하지 않고 버리기", color = MaterialTheme.colorScheme.error)
-                }
-            }
-        }
-    )
 }

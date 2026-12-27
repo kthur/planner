@@ -17,6 +17,7 @@ private val Context.userPrefsDataStore: DataStore<Preferences> by preferencesDat
 
 data class UserPreferences(
     val themeMode: String = "DARK", // SYSTEM, LIGHT, DARK
+    val dynamicColorEnabled: Boolean = false,
     val onboardingCompleted: Boolean = false,
     val gpsDefaultEnabled: Boolean = true,
     val shareLocationEnabled: Boolean = true,
@@ -72,6 +73,7 @@ class UserPreferencesRepository(private val context: Context) {
     private object Keys {
         val MIGRATED_V1 = booleanPreferencesKey("prefs_migrated_v1")
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val DYNAMIC_COLOR_ENABLED = booleanPreferencesKey("dynamic_color_enabled")
         val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
         val GPS_DEFAULT_ENABLED = booleanPreferencesKey("gps_default_enabled")
         val SHARE_LOCATION_ENABLED = booleanPreferencesKey("share_location_enabled")
@@ -101,6 +103,7 @@ class UserPreferencesRepository(private val context: Context) {
     val preferencesFlow: Flow<UserPreferences> = context.userPrefsDataStore.data.map { p ->
         UserPreferences(
             themeMode = p[Keys.THEME_MODE] ?: "DARK",
+            dynamicColorEnabled = p[Keys.DYNAMIC_COLOR_ENABLED] ?: false,
             onboardingCompleted = p[Keys.ONBOARDING_COMPLETED] ?: false,
             gpsDefaultEnabled = p[Keys.GPS_DEFAULT_ENABLED] ?: true,
             shareLocationEnabled = p[Keys.SHARE_LOCATION_ENABLED] ?: true,
@@ -195,6 +198,10 @@ class UserPreferencesRepository(private val context: Context) {
         context.userPrefsDataStore.edit { it[Keys.THEME_MODE] = safeMode }
         context.getSharedPreferences("planner_settings", Context.MODE_PRIVATE)
             .edit().putString("theme_mode", safeMode).apply()
+    }
+
+    suspend fun setDynamicColorEnabled(enabled: Boolean) {
+        context.userPrefsDataStore.edit { it[Keys.DYNAMIC_COLOR_ENABLED] = enabled }
     }
 
     suspend fun setOnboardingCompleted(completed: Boolean) {

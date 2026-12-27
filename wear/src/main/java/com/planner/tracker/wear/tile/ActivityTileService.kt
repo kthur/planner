@@ -2,12 +2,16 @@ package com.planner.tracker.wear.tile
 
 import android.net.Uri
 import android.util.Log
+import androidx.wear.tiles.ActionBuilders
+import androidx.wear.tiles.ColorBuilders
+import androidx.wear.tiles.DimensionBuilders
 import androidx.wear.tiles.LayoutElementBuilders
+import androidx.wear.tiles.ModifiersBuilders
 import androidx.wear.tiles.RequestBuilders
 import androidx.wear.tiles.ResourceBuilders
 import androidx.wear.tiles.TileBuilders
-import androidx.wear.tiles.TileService
 import androidx.wear.tiles.TimelineBuilders
+import androidx.wear.tiles.TileService
 import com.google.android.gms.tasks.Tasks
 import com.google.android.gms.wearable.DataMapItem
 import com.google.android.gms.wearable.Wearable
@@ -24,6 +28,11 @@ import java.util.concurrent.TimeUnit
 class ActivityTileService : TileService() {
     companion object {
         private const val TAG = "ActivityTileService"
+        private const val COLOR_PRIMARY = 0xFF52B788.toInt()
+        private const val COLOR_TRACK = 0xFF1E2420.toInt()
+        private const val COLOR_TEXT_PRIMARY = 0xFFF2F4F1.toInt()
+        private const val COLOR_TEXT_SECONDARY = 0xFF9AA59C.toInt()
+        private const val COLOR_WARNING = 0xFFFBBF24.toInt()
     }
 
     private val executor: ExecutorService = Executors.newSingleThreadExecutor()
@@ -79,22 +88,129 @@ class ActivityTileService : TileService() {
             else -> "${totalSeconds / 3600}시간 ${(totalSeconds % 3600) / 60}분"
         }
 
-        val column = LayoutElementBuilders.Column.Builder()
-            .addContent(LayoutElementBuilders.Text.Builder().setText("오늘 누적: $timeText").build())
-            .addContent(
-                LayoutElementBuilders.Text.Builder()
-                    .setText("목표 ${goalPercent}%" + if (streak > 0) " · 🔥 ${streak}일" else "")
+        val launchAction = ActionBuilders.LaunchAction.Builder()
+            .setAndroidActivity(
+                ActionBuilders.AndroidActivity.Builder()
+                    .setPackageName(packageName)
+                    .setClassName("com.planner.tracker.wear.WearMainActivity")
                     .build()
             )
             .build()
 
-        val layout = LayoutElementBuilders.Layout.Builder().setRoot(column).build()
+        val rootClickable = ModifiersBuilders.Modifiers.Builder()
+            .setClickable(
+                ModifiersBuilders.Clickable.Builder()
+                    .setId("open_planner_wear")
+                    .setOnClick(launchAction)
+                    .build()
+            )
+            .build()
+
+        val sweepDeg = (goalPercent.coerceIn(0, 100) / 100f) * 360f
+
+        val trackArc = LayoutElementBuilders.Arc.Builder()
+            .setAnchorAngle(DimensionBuilders.degrees(0f))
+            .setAnchorType(LayoutElementBuilders.ARC_ANCHOR_CENTER)
+            .addContent(
+                LayoutElementBuilders.ArcLine.Builder()
+                    .setLength(DimensionBuilders.degrees(360f))
+                    .setThickness(DimensionBuilders.dp(6f))
+                    .setColor(ColorBuilders.argb(COLOR_TRACK))
+                    .build()
+            )
+            .build()
+
+        val progressArc = LayoutElementBuilders.Arc.Builder()
+            .setAnchorAngle(DimensionBuilders.degrees(0f))
+            .setAnchorType(LayoutElementBuilders.ARC_ANCHOR_START)
+            .addContent(
+                LayoutElementBuilders.ArcLine.Builder()
+                    .setLength(DimensionBuilders.degrees(sweepDeg.coerceAtLeast(if (goalPercent > 0) 6f else 0f)))
+                    .setThickness(DimensionBuilders.dp(6f))
+                    .setColor(ColorBuilders.argb(COLOR_PRIMARY))
+                    .build()
+            )
+            .build()
+
+        val centerColumn = LayoutElementBuilders.Column.Builder()
+            .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
+            .addContent(
+                LayoutElementBuilders.Text.Builder()
+                    .setText("오늘 집중")
+                    .setFontStyle(
+                        LayoutElementBuilders.FontStyle.Builder()
+                            .setSize(DimensionBuilders.sp(12f))
+                            .setColor(ColorBuilders.argb(COLOR_TEXT_SECONDARY))
+                            .build()
+                    )
+                    .build()
+            )
+            .addContent(LayoutElementBuilders.Spacer.Builder().setHeight(DimensionBuilders.dp(4f)).build())
+            .addContent(
+                LayoutElementBuilders.Text.Builder()
+                    .setText(timeText)
+                    .setFontStyle(
+                        LayoutElementBuilders.FontStyle.Builder()
+                            .setSize(DimensionBuilders.sp(22f))
+                            .setWeight(LayoutElementBuilders.FONT_WEIGHT_BOLD)
+                            .setColor(ColorBuilders.argb(COLOR_TEXT_PRIMARY))
+                            .build()
+                    )
+                    .build()
+            )
+            .addContent(LayoutElementBuilders.Spacer.Builder().setHeight(DimensionBuilders.dp(4f)).build())
+            .addContent(
+                LayoutElementBuilders.Text.Builder()
+                    .setText("목표 ${goalPercent}%")
+                    .setFontStyle(
+                        LayoutElementBuilders.FontStyle.Builder()
+                            .setSize(DimensionBuilders.sp(13f))
+                            .setWeight(LayoutElementBuilders.FONT_WEIGHT_BOLD)
+                            .setColor(ColorBuilders.argb(COLOR_PRIMARY))
+                            .build()
+                    )
+                    .build()
+            )
+            .apply {
+                if (streak > 0) {
+                    addContent(LayoutElementBuilders.Spacer.Builder().setHeight(DimensionBuilders.dp(3f)).build())
+                    addContent(
+                        LayoutElementBuilders.Text.Builder()
+                            .setText("${streak}일 연속")
+                            .setFontStyle(
+                                LayoutElementBuilders.FontStyle.Builder()
+                                    .setSize(DimensionBuilders.sp(11f))
+                                    .setColor(ColorBuilders.argb(COLOR_WARNING))
+                                    .build()
+                            )
+                            .build()
+                    )
+                }
+            }
+            .build()
+
+        val rootBox = LayoutElementBuilders.Box.Builder()
+            .setWidth(DimensionBuilders.expand())
+            .setHeight(DimensionBuilders.expand())
+            .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
+            .setVerticalAlignment(LayoutElementBuilders.VERTICAL_ALIGN_CENTER)
+            .setModifiers(rootClickable)
+            .addContent(trackArc)
+            .apply {
+                if (goalPercent > 0) {
+                    addContent(progressArc)
+                }
+            }
+            .addContent(centerColumn)
+            .build()
+
+        val layout = LayoutElementBuilders.Layout.Builder().setRoot(rootBox).build()
         val entry = TimelineBuilders.TimelineEntry.Builder().setLayout(layout).build()
         val timeline = TimelineBuilders.Timeline.Builder().addTimelineEntry(entry).build()
 
         return TileBuilders.Tile.Builder()
-            .setResourcesVersion("2")
-            .setFreshnessIntervalMillis(60 * 60 * 1000L)
+            .setResourcesVersion("3")
+            .setFreshnessIntervalMillis(30 * 60 * 1000L)
             .setTimeline(timeline)
             .build()
     }
@@ -102,7 +218,7 @@ class ActivityTileService : TileService() {
     override fun onResourcesRequest(
         requestParams: RequestBuilders.ResourcesRequest
     ): ListenableFuture<ResourceBuilders.Resources> {
-        return Futures.immediateFuture(ResourceBuilders.Resources.Builder().setVersion("2").build())
+        return Futures.immediateFuture(ResourceBuilders.Resources.Builder().setVersion("3").build())
     }
 
     override fun onDestroy() {

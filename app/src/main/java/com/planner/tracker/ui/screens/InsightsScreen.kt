@@ -2,7 +2,6 @@ package com.planner.tracker.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -12,29 +11,21 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ChevronLeft
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SearchOff
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -46,10 +37,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.planner.tracker.data.CategoryDurationStat
 import com.planner.tracker.data.CategoryEntity
 import com.planner.tracker.data.DailyStat
@@ -65,8 +54,15 @@ import com.planner.tracker.domain.TimeUtils
 import com.planner.tracker.ui.components.EntryCard
 import com.planner.tracker.ui.components.EntryEditDialog
 import com.planner.tracker.ui.components.SwipeToDeleteEntryRow
-import com.planner.tracker.ui.theme.Accent
+import com.planner.tracker.ui.components.design.EmptyStateView
+import com.planner.tracker.ui.components.design.PlannerCard
+import com.planner.tracker.ui.components.design.SegmentedPillBar
+import com.planner.tracker.ui.screens.insights.ReflectionCard
+import com.planner.tracker.ui.theme.PlannerRadius
+import com.planner.tracker.ui.theme.PlannerSpacing
+import com.planner.tracker.ui.theme.PlannerTheme
 import com.planner.tracker.ui.theme.categoryColorFromHex
+import com.planner.tracker.ui.theme.tabular
 import com.planner.tracker.util.LocationResult
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -114,6 +110,7 @@ fun InsightsScreen(
     onFetchLocation: () -> Unit,
     onStartRecordAtLocation: (Double, Double, String?) -> Unit
 ) {
+    val colors = PlannerTheme.colors
     val categoryMap = remember(categories) { categories.associateBy { it.name } }
     val goalMap = remember(goals) { goals.associateBy { it.id } }
     var tabIndex by remember(initialTabIndex) { mutableIntStateOf(initialTabIndex.coerceIn(0, 3)) }
@@ -143,17 +140,19 @@ fun InsightsScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(colors.canvas)
     ) {
-        TabRow(selectedTabIndex = tabIndex, containerColor = MaterialTheme.colorScheme.surface) {
-            insightTabs.forEachIndexed { idx, label ->
-                Tab(
-                    selected = tabIndex == idx,
-                    onClick = { tabIndex = idx },
-                    text = { Text(label, fontWeight = if (tabIndex == idx) FontWeight.Bold else FontWeight.Normal) }
-                )
-            }
-        }
+        SegmentedPillBar(
+            items = insightTabs,
+            selectedIndex = tabIndex,
+            onSelect = { tabIndex = it },
+            modifier = Modifier.padding(
+                start = PlannerSpacing.screenHorizontal,
+                end = PlannerSpacing.screenHorizontal,
+                top = 12.dp,
+                bottom = 8.dp
+            )
+        )
 
         when (tabIndex) {
             // ── 일간 ──
@@ -178,65 +177,67 @@ fun InsightsScreen(
 
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
+                    contentPadding = PaddingValues(start = PlannerSpacing.screenHorizontal, end = PlannerSpacing.screenHorizontal, top = 4.dp, bottom = 120.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     item {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = {
-                                val prev = Calendar.getInstance().apply {
-                                    timeInMillis = selectedDate
-                                    add(Calendar.DAY_OF_MONTH, -1)
-                                }.timeInMillis
-                                onSelectDate(prev)
-                            }) { Icon(Icons.Default.ChevronLeft, contentDescription = "이전 날") }
-                            Text(dateFmt.format(Date(selectedDate)), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                            Row {
-                                IconButton(onClick = {
-                                    val next = Calendar.getInstance().apply {
-                                        timeInMillis = selectedDate
-                                        add(Calendar.DAY_OF_MONTH, 1)
+                            IconButton(
+                                onClick = {
+                                    val prev = Calendar.getInstance().apply {
+                                        timeInMillis = selectedDate; add(Calendar.DAY_OF_MONTH, -1)
                                     }.timeInMillis
-                                    onSelectDate(next)
-                                }) { Icon(Icons.Default.ChevronRight, contentDescription = "다음 날") }
-                                IconButton(onClick = {
-                                    val topCat = dailyStats.maxByOrNull { it.totalSeconds }?.let { categoryMap[it.category]?.displayName ?: it.category }
-                                    onShareStatsCard(dateFmt.format(Date(selectedDate)), summary.actualTotalMinutes, currentStreak, topCat)
-                                }) { Icon(Icons.Default.Share, contentDescription = "공유") }
+                                    onSelectDate(prev)
+                                },
+                                modifier = Modifier.size(48.dp)
+                            ) { Icon(Icons.Rounded.ChevronLeft, contentDescription = "이전 날") }
+                            Text(dateFmt.format(Date(selectedDate)), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium.tabular())
+                            Row {
+                                IconButton(
+                                    onClick = {
+                                        val next = Calendar.getInstance().apply {
+                                            timeInMillis = selectedDate; add(Calendar.DAY_OF_MONTH, 1)
+                                        }.timeInMillis
+                                        onSelectDate(next)
+                                    },
+                                    modifier = Modifier.size(48.dp)
+                                ) { Icon(Icons.Rounded.ChevronRight, contentDescription = "다음 날") }
+                                IconButton(
+                                    onClick = {
+                                        val topCat = dailyStats.maxByOrNull { it.totalSeconds }?.let { categoryMap[it.category]?.displayName ?: it.category }
+                                        onShareStatsCard(dateFmt.format(Date(selectedDate)), summary.actualTotalMinutes, currentStreak, topCat)
+                                    },
+                                    modifier = Modifier.size(48.dp)
+                                ) { Icon(Icons.Rounded.Share, contentDescription = "공유", tint = colors.primary) }
                             }
                         }
                     }
 
-                    // Plan vs Actual Summary
                     item {
-                        Card(
-                            shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("계획 대비 실행", fontWeight = FontWeight.Bold)
-                                    Text(
-                                        "${summary.completedPlans}/${summary.plannedCount} 완료",
-                                        color = Accent,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 13.sp
-                                    )
-                                }
+                        PlannerCard(contentPadding = PaddingValues(16.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("계획 대비 실행", fontWeight = FontWeight.Bold, color = colors.textPrimary)
                                 Text(
-                                    "실제 ${TimeUtils.formatDurationSeconds(summary.actualTotalSeconds)} / 계획 ${TimeUtils.formatDurationMinutes(summary.plannedTotalMinutes)}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    "${summary.completedPlans}/${summary.plannedCount} 완료",
+                                    color = colors.primary,
+                                    fontWeight = FontWeight.Bold,
+                                    style = MaterialTheme.typography.labelLarge.tabular()
                                 )
-                                if (summary.plannedCount > 0) {
-                                    LinearProgressIndicator(
-                                        progress = { summary.completionRatio },
-                                        modifier = Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(4.dp)),
-                                        color = Accent,
-                                        trackColor = MaterialTheme.colorScheme.surface
-                                    )
-                                }
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "실제 ${TimeUtils.formatDurationSeconds(summary.actualTotalSeconds)} / 계획 ${TimeUtils.formatDurationMinutes(summary.plannedTotalMinutes)}",
+                                style = MaterialTheme.typography.bodySmall.tabular(),
+                                color = colors.textSecondary
+                            )
+                            if (summary.plannedCount > 0) {
+                                Spacer(Modifier.height(10.dp))
+                                LinearProgressIndicator(
+                                    progress = { summary.completionRatio },
+                                    modifier = Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(PlannerRadius.pill)),
+                                    color = colors.primary,
+                                    trackColor = colors.cardElevated
+                                )
                             }
                         }
                     }
@@ -257,14 +258,15 @@ fun InsightsScreen(
                             value = searchQuery,
                             onValueChange = { searchQuery = it },
                             placeholder = { Text("기록·메모·장소 검색") },
-                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                             trailingIcon = if (searchQuery.isNotEmpty()) {
                                 {
-                                    IconButton(onClick = { searchQuery = "" }) {
-                                        Icon(Icons.Default.Close, contentDescription = "검색어 지우기")
+                                    IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(48.dp)) {
+                                        Icon(Icons.Rounded.Close, contentDescription = "검색어 지우기")
                                     }
                                 }
                             } else null,
+                            shape = RoundedCornerShape(PlannerRadius.pill),
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true
                         )
@@ -272,14 +274,11 @@ fun InsightsScreen(
 
                     if (filteredEntries.isEmpty()) {
                         item {
-                            Box(modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
-                                Text(
-                                    if (searchQuery.isBlank()) "이 날짜에 기록이 없습니다."
-                                    else "'$searchQuery' 검색 결과가 없습니다.",
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
-                            }
+                            EmptyStateView(
+                                icon = Icons.Rounded.SearchOff,
+                                title = if (searchQuery.isBlank()) "이 날짜에 기록이 없습니다" else "'$searchQuery' 검색 결과가 없습니다",
+                                subtitle = if (searchQuery.isBlank()) "다른 날짜를 선택하거나 오늘 탭에서 기록해 보세요." else "검색어를 지우거나 다른 키워드로 시도하세요."
+                            )
                         }
                     } else {
                         items(filteredEntries, key = { it.id }) { entry ->
@@ -316,30 +315,40 @@ fun InsightsScreen(
 
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
+                    contentPadding = PaddingValues(start = PlannerSpacing.screenHorizontal, end = PlannerSpacing.screenHorizontal, top = 4.dp, bottom = 120.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     item {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = {
-                                val prev = Calendar.getInstance().apply {
-                                    timeInMillis = selectedDate
-                                    add(Calendar.DAY_OF_MONTH, -7)
-                                }.timeInMillis
-                                onSelectDate(prev)
-                            }) { Icon(Icons.Default.ChevronLeft, contentDescription = "이전 주") }
-                            Text(weekKey, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                            IconButton(onClick = {
-                                val next = Calendar.getInstance().apply {
-                                    timeInMillis = selectedDate
-                                    add(Calendar.DAY_OF_MONTH, 7)
-                                }.timeInMillis
-                                onSelectDate(next)
-                            }) { Icon(Icons.Default.ChevronRight, contentDescription = "다음 주") }
+                            IconButton(
+                                onClick = {
+                                    val prev = Calendar.getInstance().apply {
+                                        timeInMillis = selectedDate; add(Calendar.DAY_OF_MONTH, -7)
+                                    }.timeInMillis
+                                    onSelectDate(prev)
+                                },
+                                modifier = Modifier.size(48.dp)
+                            ) { Icon(Icons.Rounded.ChevronLeft, contentDescription = "이전 주") }
+                            Text(weekKey, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium.tabular())
+                            IconButton(
+                                onClick = {
+                                    val next = Calendar.getInstance().apply {
+                                        timeInMillis = selectedDate; add(Calendar.DAY_OF_MONTH, 7)
+                                    }.timeInMillis
+                                    onSelectDate(next)
+                                },
+                                modifier = Modifier.size(48.dp)
+                            ) { Icon(Icons.Rounded.ChevronRight, contentDescription = "다음 주") }
                         }
                     }
 
-                    item { MetricModeToggle(showCountMode = showCountMode, onChange = { showCountMode = it }) }
+                    item {
+                        SegmentedPillBar(
+                            items = listOf("시간 기준", "횟수 기준"),
+                            selectedIndex = if (showCountMode) 1 else 0,
+                            onSelect = { showCountMode = it == 1 }
+                        )
+                    }
 
                     item {
                         ReportSummaryCard(
@@ -395,18 +404,28 @@ fun InsightsScreen(
 
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
+                    contentPadding = PaddingValues(start = PlannerSpacing.screenHorizontal, end = PlannerSpacing.screenHorizontal, top = 4.dp, bottom = 120.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     item {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = onPrevMonth) { Icon(Icons.Default.ChevronLeft, contentDescription = "이전 달") }
-                            Text("${currentYear}년 ${currentMonth}월", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                            IconButton(onClick = onNextMonth) { Icon(Icons.Default.ChevronRight, contentDescription = "다음 달") }
+                            IconButton(onClick = onPrevMonth, modifier = Modifier.size(48.dp)) {
+                                Icon(Icons.Rounded.ChevronLeft, contentDescription = "이전 달")
+                            }
+                            Text("${currentYear}년 ${currentMonth}월", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium.tabular())
+                            IconButton(onClick = onNextMonth, modifier = Modifier.size(48.dp)) {
+                                Icon(Icons.Rounded.ChevronRight, contentDescription = "다음 달")
+                            }
                         }
                     }
 
-                    item { MetricModeToggle(showCountMode = showCountMode, onChange = { showCountMode = it }) }
+                    item {
+                        SegmentedPillBar(
+                            items = listOf("시간 기준", "횟수 기준"),
+                            selectedIndex = if (showCountMode) 1 else 0,
+                            onSelect = { showCountMode = it == 1 }
+                        )
+                    }
 
                     item {
                         MonthCalendar(
@@ -414,6 +433,7 @@ fun InsightsScreen(
                             month = currentMonth,
                             dailyCategoryMap = dotMap,
                             categoryMap = categoryMap,
+                            selectedDateMs = selectedDate,
                             onDateClick = { clickedMs ->
                                 onSelectDate(clickedMs)
                                 tabIndex = 0
@@ -438,7 +458,8 @@ fun InsightsScreen(
                         MonthlyCumulativeLineChart(
                             monthlyDailyStats = monthlyDailyStats,
                             currentYear = currentYear,
-                            currentMonth = currentMonth
+                            currentMonth = currentMonth,
+                            showCountMode = showCountMode
                         )
                     }
 
@@ -467,7 +488,7 @@ fun InsightsScreen(
                 }
             }
 
-            // ── 장소 (Integrated MapScreen) ──
+            // ── 장소 ──
             else -> {
                 MapScreen(
                     gpsEntries = gpsEntries,
@@ -487,19 +508,12 @@ fun InsightsScreen(
 }
 
 @Composable
-private fun MetricModeToggle(showCountMode: Boolean, onChange: (Boolean) -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip(selected = !showCountMode, onClick = { onChange(false) }, label = { Text("시간 기준") })
-        FilterChip(selected = showCountMode, onClick = { onChange(true) }, label = { Text("횟수 기준") })
-    }
-}
-
-@Composable
 private fun CategoryBreakdownCard(
     stats: List<CategoryDurationStat>,
     categoryMap: Map<String, CategoryEntity>,
     showCountMode: Boolean
 ) {
+    val colors = PlannerTheme.colors
     val filtered = remember(stats, showCountMode) {
         if (showCountMode) stats.filter { it.totalCount > 0 }.sortedByDescending { it.totalCount }
         else stats.filter { it.totalSeconds > 0 }.sortedByDescending { it.totalSeconds }
@@ -507,94 +521,33 @@ private fun CategoryBreakdownCard(
     if (filtered.isEmpty()) return
     val totalVal = filtered.sumOf { if (showCountMode) it.totalCount else it.totalSeconds }.coerceAtLeast(1)
 
-    Card(
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(if (showCountMode) "카테고리별 횟수" else "카테고리별 시간", fontWeight = FontWeight.Bold)
+    PlannerCard(contentPadding = PaddingValues(16.dp)) {
+        Text(
+            text = if (showCountMode) "카테고리별 횟수" else "카테고리별 시간",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = colors.textPrimary
+        )
+        Spacer(Modifier.height(12.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             filtered.forEach { stat ->
                 val cat = categoryMap[stat.category]
-                val color = if (cat != null) categoryColorFromHex(cat.colorHex) else Accent
+                val barColor = if (cat != null) categoryColorFromHex(cat.colorHex) else colors.primary
                 val v = if (showCountMode) stat.totalCount else stat.totalSeconds
                 val ratio = (v.toFloat() / totalVal).coerceIn(0f, 1f)
                 val label = if (showCountMode) "${stat.totalCount}회" else TimeUtils.formatDurationSeconds(stat.totalSeconds)
-                Column {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(cat?.displayName ?: stat.category, color = color, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
-                        Text("$label (${(ratio * 100).toInt()}%)", style = MaterialTheme.typography.bodySmall)
+                        Text(cat?.displayName ?: stat.category, color = colors.textPrimary, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall)
+                        Text("$label (${(ratio * 100).toInt()}%)", style = MaterialTheme.typography.bodySmall.tabular(), color = colors.textSecondary)
                     }
-                    Spacer(Modifier.height(3.dp))
                     LinearProgressIndicator(
                         progress = { ratio },
-                        modifier = Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(4.dp)),
-                        color = color,
-                        trackColor = MaterialTheme.colorScheme.surface
+                        modifier = Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(PlannerRadius.pill)),
+                        color = barColor,
+                        trackColor = colors.cardElevated
                     )
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ReflectionCard(
-    title: String,
-    periodKey: String,
-    existing: Reflection?,
-    missedGoals: List<Goal>,
-    onSave: (rating: Int, wins: String, blockers: String, nextAction: String) -> Unit,
-    onAdjustGoalTarget: (Goal, Int) -> Unit
-) {
-    var rating by remember(periodKey, existing?.id, existing?.updatedAt) { mutableIntStateOf(existing?.rating ?: 3) }
-    var wins by remember(periodKey, existing?.id, existing?.updatedAt) { mutableStateOf(existing?.wins.orEmpty()) }
-    var blockers by remember(periodKey, existing?.id, existing?.updatedAt) { mutableStateOf(existing?.blockers.orEmpty()) }
-    var nextAction by remember(periodKey, existing?.id, existing?.updatedAt) { mutableStateOf(existing?.nextAction.orEmpty()) }
-
-    Card(
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("✍️ $title", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("만족도:", style = MaterialTheme.typography.bodySmall)
-                (1..5).forEach { score ->
-                    FilterChip(
-                        selected = rating == score,
-                        onClick = { rating = score },
-                        label = { Text("$score") }
-                    )
-                }
-            }
-            OutlinedTextField(value = wins, onValueChange = { wins = it }, label = { Text("잘한 점") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
-            OutlinedTextField(value = blockers, onValueChange = { blockers = it }, label = { Text("아쉬웠던 점 / 방해 요인") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
-            OutlinedTextField(value = nextAction, onValueChange = { nextAction = it }, label = { Text("다음 주기 실천 한 가지") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-
-            if (missedGoals.isNotEmpty()) {
-                Spacer(Modifier.height(4.dp))
-                Text("미달 목표 난이도 조정 제안 (-15%)", style = MaterialTheme.typography.labelMedium, color = Color(0xFFFFB74D), fontWeight = FontWeight.Bold)
-                missedGoals.take(3).forEach { goal ->
-                    val currentTarget = if (goal.targetMinutes > 0) goal.targetMinutes else goal.targetCount
-                    val suggested = ((currentTarget * 0.85).toInt()).coerceAtLeast(1)
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        val unit = if (goal.targetMinutes > 0) "분" else "회"
-                        Text("${goal.displayTitle.ifBlank { goal.category }}: ${currentTarget}$unit → ${suggested}$unit", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                        OutlinedButton(onClick = { onAdjustGoalTarget(goal, suggested) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
-                            Text("적용", fontSize = 11.sp)
-                        }
-                    }
-                }
-            }
-
-            Button(
-                onClick = { onSave(rating, wins, blockers, nextAction) },
-                colors = ButtonDefaults.buttonColors(containerColor = Accent),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("회고 저장", fontWeight = FontWeight.Bold, color = Color.White)
             }
         }
     }

@@ -48,72 +48,80 @@ class ExportViewModel(application: Application) : AndroidViewModel(application) 
                 val canvas = android.graphics.Canvas(bitmap)
 
                 val bgPaint = android.graphics.Paint().apply {
-                    color = android.graphics.Color.parseColor("#181825")
+                    color = android.graphics.Color.parseColor("#101311")
                     style = android.graphics.Paint.Style.FILL
                 }
                 canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
 
                 val cardPaint = android.graphics.Paint().apply {
-                    color = android.graphics.Color.parseColor("#252538")
+                    color = android.graphics.Color.parseColor("#141715")
                     style = android.graphics.Paint.Style.FILL
                     isAntiAlias = true
                 }
+                val cardBorderPaint = android.graphics.Paint().apply {
+                    color = android.graphics.Color.parseColor("#28302A")
+                    style = android.graphics.Paint.Style.STROKE
+                    strokeWidth = 3f
+                    isAntiAlias = true
+                }
                 val rectF = android.graphics.RectF(50f, 60f, (width - 50).toFloat(), (height - 60).toFloat())
-                canvas.drawRoundRect(rectF, 40f, 40f, cardPaint)
+                canvas.drawRoundRect(rectF, 48f, 48f, cardPaint)
+                canvas.drawRoundRect(rectF, 48f, 48f, cardBorderPaint)
 
                 val textPaint = android.graphics.Paint().apply {
                     isAntiAlias = true
-                    color = android.graphics.Color.WHITE
+                    color = android.graphics.Color.parseColor("#F2F4F1")
                     textAlign = android.graphics.Paint.Align.CENTER
                 }
 
-                textPaint.textSize = 32f
-                textPaint.color = android.graphics.Color.parseColor("#A6ADC8")
-                canvas.drawText("PLANNER · 집중 기록", width / 2f, 150f, textPaint)
+                textPaint.textSize = 30f
+                textPaint.color = android.graphics.Color.parseColor("#52B788")
+                textPaint.isFakeBoldText = true
+                canvas.drawText("PLANNER · 집중 리포트", width / 2f, 155f, textPaint)
 
                 textPaint.textSize = 42f
                 textPaint.isFakeBoldText = true
-                textPaint.color = android.graphics.Color.WHITE
-                canvas.drawText(dateText, width / 2f, 230f, textPaint)
+                textPaint.color = android.graphics.Color.parseColor("#F2F4F1")
+                canvas.drawText(dateText, width / 2f, 232f, textPaint)
 
                 val linePaint = android.graphics.Paint().apply {
-                    color = android.graphics.Color.parseColor("#45475A")
+                    color = android.graphics.Color.parseColor("#28302A")
                     strokeWidth = 3f
                 }
-                canvas.drawLine(120f, 280f, (width - 120).toFloat(), 280f, linePaint)
+                canvas.drawLine(120f, 286f, (width - 120).toFloat(), 286f, linePaint)
 
                 val hours = totalMinutes / 60
                 val mins = totalMinutes % 60
                 val timeStr = if (hours > 0) "${hours}시간 ${mins}분" else "${mins}분"
 
-                textPaint.textSize = 34f
+                textPaint.textSize = 32f
                 textPaint.isFakeBoldText = false
-                textPaint.color = android.graphics.Color.parseColor("#BAC2DE")
-                canvas.drawText("총 집중 시간", width / 2f, 380f, textPaint)
+                textPaint.color = android.graphics.Color.parseColor("#9AA59C")
+                canvas.drawText("총 집중 시간", width / 2f, 390f, textPaint)
 
-                textPaint.textSize = 68f
+                textPaint.textSize = 74f
                 textPaint.isFakeBoldText = true
-                textPaint.color = android.graphics.Color.parseColor("#89B4FA")
-                canvas.drawText(timeStr, width / 2f, 470f, textPaint)
+                textPaint.color = android.graphics.Color.parseColor("#52B788")
+                canvas.drawText(timeStr, width / 2f, 482f, textPaint)
 
                 if (streak > 0) {
-                    textPaint.textSize = 38f
+                    textPaint.textSize = 36f
                     textPaint.isFakeBoldText = true
-                    textPaint.color = android.graphics.Color.parseColor("#FAB387")
-                    canvas.drawText("🔥 ${streak}일 연속 기록 중!", width / 2f, 570f, textPaint)
+                    textPaint.color = android.graphics.Color.parseColor("#FBBF24")
+                    canvas.drawText("${streak}일 연속 기록 중", width / 2f, 580f, textPaint)
                 }
 
                 if (!topCategory.isNullOrBlank()) {
                     textPaint.textSize = 34f
                     textPaint.isFakeBoldText = false
-                    textPaint.color = android.graphics.Color.parseColor("#CDD6F4")
-                    canvas.drawText("가장 많은 활동: $topCategory", width / 2f, 660f, textPaint)
+                    textPaint.color = android.graphics.Color.parseColor("#F2F4F1")
+                    canvas.drawText("가장 많은 활동: $topCategory", width / 2f, 668f, textPaint)
                 }
 
-                textPaint.textSize = 28f
-                textPaint.color = android.graphics.Color.parseColor("#9399B2")
+                textPaint.textSize = 26f
+                textPaint.color = android.graphics.Color.parseColor("#9AA59C")
                 textPaint.isFakeBoldText = false
-                canvas.drawText("Planner 앱에서 기록됨", width / 2f, 850f, textPaint)
+                canvas.drawText("Planner 앱에서 기록됨", width / 2f, 855f, textPaint)
 
                 val shareDir = File(appContext.cacheDir, "share").apply { if (!exists()) mkdirs() }
                 // Cleanup stale shared images older than 24h

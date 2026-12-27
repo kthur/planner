@@ -33,7 +33,8 @@ data class GoalProgress(
     val requiredPerDayMinutes: Int = 0,
     val requiredPerDayCount: Int = 0,
     val rangeStartMs: Long = 0L,
-    val rangeEndMs: Long = 0L
+    val rangeEndMs: Long = 0L,
+    val expectedRatio: Float = 0f
 )
 
 class GoalProgressUseCase {
@@ -151,7 +152,7 @@ class GoalProgressUseCase {
         val reqPerDayCnt = if (remainCnt > 0) ceil(remainCnt.toDouble() / remainingDays.toDouble()).toInt() else 0
 
         val (paceStatus, paceMessage) = when {
-            goal.effectiveCompleted || isAchieved -> PaceStatus.COMPLETED to "달성 완료 🎉"
+            goal.effectiveCompleted || isAchieved -> PaceStatus.COMPLETED to "달성 완료"
             safeTargetMinutes == 0 && safeTargetCount == 0 -> PaceStatus.NOT_STARTED to "목표치 미설정"
             goal.periodType == "DAILY" -> {
                 val msg = buildString {
@@ -222,7 +223,8 @@ class GoalProgressUseCase {
             requiredPerDayMinutes = reqPerDayMin,
             requiredPerDayCount = reqPerDayCnt,
             rangeStartMs = rangeStart,
-            rangeEndMs = rangeEnd
+            rangeEndMs = rangeEnd,
+            expectedRatio = expectedRatio
         )
     }
 

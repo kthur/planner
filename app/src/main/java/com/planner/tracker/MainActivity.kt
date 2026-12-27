@@ -7,20 +7,32 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Flag
-import androidx.compose.material.icons.filled.Groups
-import androidx.compose.material.icons.filled.Insights
-import androidx.compose.material.icons.filled.Today
+import androidx.compose.material.icons.outlined.Flag
+import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.Insights
+import androidx.compose.material.icons.outlined.Today
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.Insights
+import androidx.compose.material.icons.rounded.Today
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -29,16 +41,18 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -50,13 +64,16 @@ import androidx.navigation.navDeepLink
 import com.planner.tracker.data.Entry
 import com.planner.tracker.ui.components.QuickRecordBottomSheet
 import com.planner.tracker.ui.components.RecordMode
+import com.planner.tracker.ui.components.design.GlobalMiniTimerBar
+import com.planner.tracker.ui.components.design.HeroProgressRing
 import com.planner.tracker.ui.screens.GoalsScreen
 import com.planner.tracker.ui.screens.InsightsScreen
 import com.planner.tracker.ui.screens.OnboardingScreen
 import com.planner.tracker.ui.screens.SettingsScreen
 import com.planner.tracker.ui.screens.ShareScreen
 import com.planner.tracker.ui.screens.TodayScreen
-import com.planner.tracker.ui.theme.Accent
+import com.planner.tracker.ui.theme.PlannerMotion
+import com.planner.tracker.ui.theme.PlannerRadius
 import com.planner.tracker.ui.theme.PlannerTheme
 import com.planner.tracker.viewmodel.ExportViewModel
 import com.planner.tracker.viewmodel.PlannerViewModel
@@ -66,14 +83,15 @@ import java.util.Calendar
 private data class BottomNavTab(
     val route: String,
     val label: String,
-    val icon: ImageVector
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector
 )
 
 private val mainTabs = listOf(
-    BottomNavTab("today", "오늘", Icons.Default.Today),
-    BottomNavTab("goals", "목표", Icons.Default.Flag),
-    BottomNavTab("insights", "인사이트", Icons.Default.Insights),
-    BottomNavTab("social", "함께", Icons.Default.Groups)
+    BottomNavTab("today", "오늘", Icons.Rounded.Today, Icons.Outlined.Today),
+    BottomNavTab("goals", "목표", Icons.Rounded.Flag, Icons.Outlined.Flag),
+    BottomNavTab("insights", "인사이트", Icons.Rounded.Insights, Icons.Outlined.Insights),
+    BottomNavTab("social", "함께", Icons.Rounded.Groups, Icons.Outlined.Groups)
 )
 
 class MainActivity : ComponentActivity() {
@@ -129,13 +147,14 @@ class MainActivity : ComponentActivity() {
             val carryOverPlanItems by viewModel.carryOverPlanItems.collectAsStateWithLifecycle()
             val suggestedGoals by viewModel.suggestedGoalsForToday.collectAsStateWithLifecycle()
             val goals by viewModel.goals.collectAsStateWithLifecycle()
+            val archivedGoals by viewModel.archivedGoals.collectAsStateWithLifecycle()
             val allActiveGoals by viewModel.allActiveGoals.collectAsStateWithLifecycle()
             val goalProgressMap by viewModel.goalProgressMap.collectAsStateWithLifecycle()
             val todayGoalPercent by viewModel.todayGoalPercent.collectAsStateWithLifecycle()
             val templates by viewModel.templates.collectAsStateWithLifecycle()
             val currentStreak by viewModel.currentStreak.collectAsStateWithLifecycle()
             val timerState by viewModel.timerState.collectAsStateWithLifecycle()
-            val elapsedSeconds by viewModel.elapsedSeconds.collectAsStateWithLifecycle()
+            // Note: elapsedSeconds is intentionally NOT collected here; GlobalMiniTimerBar isolates 1s ticks.
             val locationState by viewModel.locationState.collectAsStateWithLifecycle()
             val isFetchingLocation by viewModel.isFetchingLocation.collectAsStateWithLifecycle()
             val gpsEntries by viewModel.gpsEntries.collectAsStateWithLifecycle()
@@ -154,13 +173,13 @@ class MainActivity : ComponentActivity() {
             val snackbarHostState = remember { SnackbarHostState() }
             val scope = rememberCoroutineScope()
 
-            var showQuickRecord by remember { mutableStateOf(false) }
+            var showQuickRecord by rememberSaveable { mutableStateOf(false) }
             var quickRecordMode by remember { mutableStateOf(RecordMode.TIMER) }
-            var quickRecordGoalId by remember { mutableStateOf<Long?>(null) }
-            var quickRecordCategory by remember { mutableStateOf<String?>(null) }
-            var focusedGoalId by remember { mutableStateOf<Long?>(null) }
-            var insightsInitialTab by remember { mutableStateOf(0) }
-            var focusedMapEntryId by remember { mutableStateOf<Long?>(null) }
+            var quickRecordGoalId by rememberSaveable { mutableStateOf<Long?>(null) }
+            var quickRecordCategory by rememberSaveable { mutableStateOf<String?>(null) }
+            var focusedGoalId by rememberSaveable { mutableStateOf<Long?>(null) }
+            var insightsInitialTab by rememberSaveable { mutableStateOf(0) }
+            var focusedMapEntryId by rememberSaveable { mutableStateOf<Long?>(null) }
             var hasTempPresetLocation by remember { mutableStateOf(false) }
 
             val handleDeleteWithUndo: (Entry) -> Unit = { entry ->
@@ -177,17 +196,40 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // Collect celebration / auto-complete snackbar events
             LaunchedEffect(Unit) {
                 viewModel.celebrationMessage.collect { msg ->
                     snackbarHostState.showSnackbar(msg, duration = SnackbarDuration.Short)
                 }
             }
 
-            PlannerTheme(themeMode = prefs.themeMode) {
+            PlannerTheme(
+                themeMode = prefs.themeMode,
+                dynamicColor = prefs.dynamicColorEnabled
+            ) {
+                val colors = PlannerTheme.colors
                 if (!prefsLoaded) {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = Accent)
+                    Box(
+                        modifier = Modifier.fillMaxSize().background(colors.canvas),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            HeroProgressRing(
+                                progress = 0.72f,
+                                size = 64.dp,
+                                strokeWidth = 5.5.dp,
+                                activeColor = colors.primary,
+                                trackColor = colors.cardElevated
+                            )
+                            Text(
+                                text = "Planner",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.textPrimary
+                            )
+                        }
                     }
                     return@PlannerTheme
                 }
@@ -252,6 +294,7 @@ class MainActivity : ComponentActivity() {
                 }
 
                 Scaffold(
+                    containerColor = colors.canvas,
                     snackbarHost = { SnackbarHost(snackbarHostState) },
                     floatingActionButton = {
                         if (showFab) {
@@ -266,32 +309,77 @@ class MainActivity : ComponentActivity() {
                                     quickRecordCategory = null
                                     showQuickRecord = true
                                 },
-                                containerColor = Accent,
-                                contentColor = Color.White
+                                shape = RoundedCornerShape(PlannerRadius.fab),
+                                containerColor = colors.primary,
+                                contentColor = colors.onPrimary,
+                                elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 4.dp)
                             ) {
-                                Icon(Icons.Default.Add, contentDescription = "빠른 기록")
+                                Icon(Icons.Rounded.Add, contentDescription = "빠른 기록", modifier = Modifier.size(26.dp))
                             }
                         }
                     },
                     bottomBar = {
                         if (showChrome) {
-                            NavigationBar {
-                                mainTabs.forEach { tab ->
-                                    NavigationBarItem(
-                                        selected = currentRoute?.startsWith(tab.route) == true,
-                                        onClick = {
-                                            if (tab.route == "insights") {
-                                                insightsInitialTab = 0
-                                            }
-                                            navController.navigate(tab.route) {
-                                                popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                                                launchSingleTop = true
-                                                restoreState = true
-                                            }
-                                        },
-                                        icon = { Icon(tab.icon, contentDescription = tab.label) },
-                                        label = { Text(tab.label) }
-                                    )
+                            Column(modifier = Modifier.background(colors.canvas)) {
+                                // Global floating mini timer accessible on all 4 primary tabs
+                                GlobalMiniTimerBar(
+                                    timerState = timerState,
+                                    elapsedSecondsFlow = viewModel.elapsedSeconds,
+                                    onPause = viewModel::pauseTracking,
+                                    onResume = viewModel::resumeTracking,
+                                    onStop = { saveUnder60, pad ->
+                                        viewModel.stopAndSaveTimer(saveUnder60Seconds = saveUnder60, padToOneMinute = pad)
+                                    },
+                                    onCancel = viewModel::cancelTracking,
+                                    onOpenToday = {
+                                        navController.navigate("today") {
+                                            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                                            launchSingleTop = true
+                                            restoreState = true
+                                        }
+                                    }
+                                )
+                                HorizontalDivider(thickness = 1.dp, color = colors.hairline)
+                                NavigationBar(
+                                    containerColor = colors.surface,
+                                    tonalElevation = 0.dp
+                                ) {
+                                    mainTabs.forEach { tab ->
+                                        val isSelected = currentRoute?.startsWith(tab.route) == true
+                                        NavigationBarItem(
+                                            selected = isSelected,
+                                            onClick = {
+                                                if (tab.route == "insights") {
+                                                    insightsInitialTab = 0
+                                                }
+                                                navController.navigate(tab.route) {
+                                                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                                                    launchSingleTop = true
+                                                    restoreState = true
+                                                }
+                                            },
+                                            icon = {
+                                                Icon(
+                                                    imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
+                                                    contentDescription = null
+                                                )
+                                            },
+                                            label = {
+                                                Text(
+                                                    text = tab.label,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                                )
+                                            },
+                                            colors = NavigationBarItemDefaults.colors(
+                                                selectedIconColor = colors.onPrimaryContainer,
+                                                selectedTextColor = colors.primary,
+                                                indicatorColor = colors.primaryContainer,
+                                                unselectedIconColor = colors.textSecondary,
+                                                unselectedTextColor = colors.textSecondary
+                                            )
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -304,7 +392,11 @@ class MainActivity : ComponentActivity() {
                     NavHost(
                         navController = navController,
                         startDestination = startDest,
-                        modifier = Modifier.padding(padding)
+                        modifier = Modifier.padding(padding),
+                        enterTransition = { PlannerMotion.tabEnter },
+                        exitTransition = { PlannerMotion.tabExit },
+                        popEnterTransition = { PlannerMotion.popEnter },
+                        popExitTransition = { PlannerMotion.popExit }
                     ) {
                         composable("onboarding") {
                             OnboardingScreen(
@@ -321,8 +413,8 @@ class MainActivity : ComponentActivity() {
                                         autoComplete = true
                                     )
                                 },
-                                onFinish = { remEnabled, remHour ->
-                                    viewModel.completeOnboarding(remEnabled, remHour)
+                                onFinish = { remEnabled, remHour, remMin ->
+                                    viewModel.completeOnboarding(remEnabled, remHour, remMin)
                                     navController.navigate("today") {
                                         popUpTo("onboarding") { inclusive = true }
                                     }
@@ -347,14 +439,6 @@ class MainActivity : ComponentActivity() {
                                 todayGoalPercentOverride = todayGoalPercent,
                                 templates = templates,
                                 currentStreak = currentStreak,
-                                timerState = timerState,
-                                elapsedSeconds = elapsedSeconds,
-                                onPauseTimer = viewModel::pauseTracking,
-                                onResumeTimer = viewModel::resumeTracking,
-                                onStopTimer = { saveUnder60, pad ->
-                                    viewModel.stopAndSaveTimer(saveUnder60Seconds = saveUnder60, padToOneMinute = pad)
-                                },
-                                onCancelTimer = viewModel::cancelTracking,
                                 onStartTimerForPlan = { plan ->
                                     val catDisplay = categories.firstOrNull { it.name == plan.category }?.displayName ?: plan.category
                                     viewModel.startTracking(
@@ -384,9 +468,10 @@ class MainActivity : ComponentActivity() {
                                 onCarryOverPlan = viewModel::carryOverPlanItem,
                                 onSkipPlan = viewModel::skipPlanItem,
                                 onDeletePlan = viewModel::deletePlanItem,
-                                onAddPlanItem = { cat, title, min, gId ->
-                                    viewModel.addPlanItem(todayDayStart, cat, title, min, 0, gId)
+                                onAddPlanItem = { cat, title, min, cnt, gId, startMs, endMs ->
+                                    viewModel.addPlanItem(todayDayStart, cat, title, min, cnt, gId, startMs, endMs)
                                 },
+                                onUpdatePlanItem = viewModel::updatePlanItem,
                                 onAddGoalToTodayPlan = viewModel::addGoalToTodayPlan,
                                 onQuickSaveTemplate = { tmpl ->
                                     viewModel.useTemplate(tmpl)
@@ -444,7 +529,7 @@ class MainActivity : ComponentActivity() {
                                     }
                                 },
                                 onOpenQuickRecord = {
-                                    quickRecordMode = RecordMode.DURATION
+                                    quickRecordMode = RecordMode.TIMER
                                     quickRecordGoalId = null
                                     quickRecordCategory = null
                                     showQuickRecord = true
@@ -461,6 +546,7 @@ class MainActivity : ComponentActivity() {
                                 currentYear = currentYear,
                                 currentMonth = currentMonth,
                                 goals = goals,
+                                archivedGoals = archivedGoals,
                                 goalProgressMap = goalProgressMap,
                                 categories = categories,
                                 activeCategories = activeCategories,
@@ -478,6 +564,8 @@ class MainActivity : ComponentActivity() {
                                 onSaveGoal = viewModel::saveGoalFromForm,
                                 onToggleComplete = viewModel::toggleGoalComplete,
                                 onArchiveGoal = viewModel::archiveGoal,
+                                onRestoreGoal = viewModel::restoreGoal,
+                                onDuplicateGoalNextMonth = viewModel::duplicateGoalToNextMonth,
                                 onDeleteGoal = viewModel::deleteGoal,
                                 onAddGoalToTodayPlan = viewModel::addGoalToTodayPlan,
                                 onStartTimerForGoal = { goal ->
@@ -573,7 +661,13 @@ class MainActivity : ComponentActivity() {
                             ShareScreen(viewModel = viewModel, categories = categories)
                         }
 
-                        composable("settings") {
+                        composable(
+                            route = "settings",
+                            enterTransition = { PlannerMotion.pushEnter },
+                            exitTransition = { PlannerMotion.pushExit },
+                            popEnterTransition = { PlannerMotion.popEnter },
+                            popExitTransition = { PlannerMotion.popExit }
+                        ) {
                             SettingsScreen(
                                 prefs = prefs,
                                 categories = categories,
@@ -582,10 +676,16 @@ class MainActivity : ComponentActivity() {
                                 locationState = locationState,
                                 onBack = { navController.popBackStack() },
                                 onChangeTheme = viewModel::setThemeMode,
+                                onToggleDynamicColor = viewModel::setDynamicColorEnabled,
                                 onToggleGpsDefault = viewModel::setGpsDefaultEnabled,
                                 onToggleShareLocation = viewModel::setShareLocationEnabled,
                                 onChangeReminder = viewModel::setReminder,
                                 onToggleStreakProtection = viewModel::setStreakProtectionEnabled,
+                                onReplayOnboarding = {
+                                    navController.navigate("onboarding") {
+                                        popUpTo("settings") { inclusive = true }
+                                    }
+                                },
                                 onAddCategory = viewModel::addCategory,
                                 onCreateCategory = viewModel::createCategory,
                                 onUpdateCategory = viewModel::updateCategory,
@@ -601,7 +701,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    // Deep link / app shortcut dispatcher (runs after NavHost mounts so graph is initialized)
+                    // Deep link / app shortcut dispatcher
                     val incomingIntent by pendingDeepLinkState
                     LaunchedEffect(incomingIntent, timerLoaded, prefs.onboardingCompleted) {
                         val uri = incomingIntent?.data ?: return@LaunchedEffect

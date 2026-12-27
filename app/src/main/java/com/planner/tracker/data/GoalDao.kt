@@ -26,6 +26,9 @@ interface GoalDao {
     @Query("SELECT * FROM goals WHERE status != 'ARCHIVED' ORDER BY id DESC")
     fun getNonArchivedGoals(): Flow<List<Goal>>
 
+    @Query("SELECT * FROM goals WHERE status = 'ARCHIVED' ORDER BY id DESC")
+    fun getArchivedGoals(): Flow<List<Goal>>
+
     @Query("""
         SELECT * FROM goals
         WHERE status != 'ARCHIVED' AND (
@@ -50,6 +53,9 @@ interface GoalDao {
 
     @Query("UPDATE goals SET status = 'ARCHIVED' WHERE id = :id")
     suspend fun archiveById(id: Long)
+
+    @Query("UPDATE goals SET status = 'ACTIVE', isCompleted = 0, completedAt = NULL WHERE id = :id")
+    suspend fun unarchiveById(id: Long)
 
     @Query("DELETE FROM goals WHERE id = :id")
     suspend fun deleteById(id: Long)

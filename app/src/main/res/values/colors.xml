@@ -2,10 +2,10 @@
 <resources>
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
-    <color name="health">#FF4CAF50</color>
-    <color name="mind">#FF2196F3</color>
-    <color name="family">#FFFF9800</color>
-    <color name="language">#FF9C27B0</color>
-    <color name="finance">#FFF44336</color>
-    <color name="technology">#FF00BCD4</color>
+    <color name="health">#FF2E7D32</color>
+    <color name="mind">#FF1D4ED8</color>
+    <color name="family">#FFB45309</color>
+    <color name="language">#FF6D28D9</color>
+    <color name="finance">#FFB91C1C</color>
+    <color name="technology">#FF0E7490</color>
 </resources>

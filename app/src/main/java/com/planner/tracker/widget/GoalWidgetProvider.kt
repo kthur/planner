@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.SystemClock
 import android.util.Log
 import android.view.View
 import android.widget.RemoteViews
@@ -94,35 +95,47 @@ class GoalWidgetProvider : AppWidgetProvider() {
                         val pct = (progress.progressRatio * 100).toInt().coerceIn(0, 100)
                         val catDisplay = repository.getCategoryByName(top.category)?.displayName ?: top.category
                         val label = top.displayTitle.ifBlank { catDisplay }
-                        Triple("목표: $label ($pct%)", pct, true)
+                        Triple("$label ($pct%)", pct, true)
                     } else {
                         Triple("진행 중인 목표 없음", 0, false)
                     }
 
-                    val timerText = when {
-                        timerState.isRunning -> {
-                            val elapsed = TimeUtils.formatTimerClock(timerState.currentElapsedSeconds(now))
-                            val cat = timerState.categoryDisplays.ifBlank { "활동" }
-                            "▶ $cat 측정 중 ($elapsed)"
-                        }
-                        timerState.isPaused -> {
-                            val elapsed = TimeUtils.formatTimerClock(timerState.currentElapsedSeconds(now))
-                            val cat = timerState.categoryDisplays.ifBlank { "활동" }
-                            "⏸ $cat 일시정지 ($elapsed)"
-                        }
-                        else -> ""
-                    }
+                    val elapsedMs = timerState.currentElapsedSeconds(now) * 1000L
+                    val chronometerBase = SystemClock.elapsedRealtime() - elapsedMs
 
                     for (appWidgetId in appWidgetIds) {
                         val views = RemoteViews(appContext.packageName, R.layout.goal_widget_layout)
                         views.setTextViewText(R.id.widget_title, "Planner")
-                        views.setTextViewText(R.id.widget_streak, if (streak > 0) "🔥 ${streak}일" else "")
-                        if (timerText.isNotEmpty()) {
-                            views.setViewVisibility(R.id.widget_timer_status, View.VISIBLE)
-                            views.setTextViewText(R.id.widget_timer_status, timerText)
+
+                        if (streak > 0) {
+                            views.setViewVisibility(R.id.widget_streak, View.VISIBLE)
+                            views.setTextViewText(R.id.widget_streak, "${streak}일 연속")
                         } else {
-                            views.setViewVisibility(R.id.widget_timer_status, View.GONE)
+                            views.setViewVisibility(R.id.widget_streak, View.GONE)
                         }
+
+                        when {
+                            timerState.isRunning -> {
+                                val cat = timerState.categoryDisplays.ifBlank { "활동" }
+                                views.setViewVisibility(R.id.widget_timer_row, View.VISIBLE)
+                                views.setTextViewText(R.id.widget_timer_status, "$cat 측정 중")
+                                views.setViewVisibility(R.id.widget_timer_chronometer, View.VISIBLE)
+                                views.setChronometer(R.id.widget_timer_chronometer, chronometerBase, null, true)
+                            }
+                            timerState.isPaused -> {
+                                val elapsed = TimeUtils.formatTimerClock(timerState.currentElapsedSeconds(now))
+                                val cat = timerState.categoryDisplays.ifBlank { "활동" }
+                                views.setViewVisibility(R.id.widget_timer_row, View.VISIBLE)
+                                views.setTextViewText(R.id.widget_timer_status, "$cat 일시정지 · $elapsed")
+                                views.setChronometer(R.id.widget_timer_chronometer, chronometerBase, null, false)
+                                views.setViewVisibility(R.id.widget_timer_chronometer, View.GONE)
+                            }
+                            else -> {
+                                views.setChronometer(R.id.widget_timer_chronometer, chronometerBase, null, false)
+                                views.setViewVisibility(R.id.widget_timer_row, View.GONE)
+                            }
+                        }
+
                         views.setTextViewText(R.id.widget_today, "오늘 ${TimeUtils.formatDurationSeconds(todaySeconds)}")
                         views.setTextViewText(R.id.widget_month_total, "이번 달 ${TimeUtils.formatDurationSeconds(monthSeconds)}")
                         views.setTextViewText(R.id.widget_goal_progress, topGoalInfo.first)
@@ -133,7 +146,7 @@ class GoalWidgetProvider : AppWidgetProvider() {
                         )
 
                         views.setOnClickPendingIntent(
-                            R.id.widget_title,
+                            R.id.widget_root,
                             deepLinkPendingIntent(appContext, 100, "planner://today")
                         )
                         views.setOnClickPendingIntent(

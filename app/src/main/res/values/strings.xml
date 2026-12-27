@@ -9,4 +9,5 @@
     <string name="shortcut_stats_long">인사이트 통계 보기</string>
     <string name="shortcut_goal_label">목표</string>
     <string name="shortcut_goal_long">목표 관리</string>
+    <string name="widget_description">오늘 집중 시간, 연속 기록, 목표 진행률 및 빠른 타이머 실행</string>
 </resources>

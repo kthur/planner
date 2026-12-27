@@ -1,7 +1,7 @@
 package com.planner.tracker.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -9,24 +9,30 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.planner.tracker.data.CategoryEntity
+import com.planner.tracker.ui.theme.PlannerRadius
+import com.planner.tracker.ui.theme.PlannerTheme
 import com.planner.tracker.ui.theme.categoryColorFromHex
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -37,32 +43,50 @@ fun CategorySelector(
     onSelectChange: (Set<String>) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colors = PlannerTheme.colors
+    val haptic = LocalHapticFeedback.current
     FlowRow(
         modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         categories.forEach { category ->
-            val color = categoryColorFromHex(category.colorHex)
+            val catColor = categoryColorFromHex(category.colorHex)
             val isSelected = selected.contains(category.name)
-            Box(
+            val fg = if (isSelected) {
+                if (catColor.luminance() > 0.55f) colors.onLightSurface else colors.white
+            } else {
+                colors.textPrimary
+            }
+            val shape = RoundedCornerShape(PlannerRadius.pill)
+            Surface(
+                shape = shape,
+                color = if (isSelected) catColor else colors.cardElevated,
+                border = BorderStroke(1.dp, if (isSelected) catColor else colors.hairline),
                 modifier = Modifier
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(color.copy(alpha = if (isSelected) 1f else 0.2f))
+                    .heightIn(min = 40.dp)
+                    .clip(shape)
                     .clickable {
-                        val newSelected = if (isSelected) {
-                            selected - category.name
-                        } else {
-                            selected + category.name
-                        }
-                        onSelectChange(newSelected)
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        val next = if (isSelected) selected - category.name else selected + category.name
+                        onSelectChange(next)
                     }
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
             ) {
-                Text(
-                    text = category.displayName,
-                    color = if (isSelected) Color.White else color
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (!isSelected) {
+                        Box(Modifier.size(8.dp).clip(CircleShape).background(catColor))
+                    }
+                    Text(
+                        text = category.displayName,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        color = fg
+                    )
+                }
             }
         }
     }
@@ -77,62 +101,89 @@ fun CategorySelector(
     modifier: Modifier = Modifier,
     onAddClick: (() -> Unit)? = null
 ) {
+    val colors = PlannerTheme.colors
+    val haptic = LocalHapticFeedback.current
     FlowRow(
         modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         categories.forEach { category ->
-            val color = categoryColorFromHex(category.colorHex)
+            val catColor = categoryColorFromHex(category.colorHex)
             val isSelected = category.name == selected
             val badge = when (category.entryType) {
-                "COUNT" -> "#"
-                "BOTH" -> "#/"
+                "COUNT" -> "횟수"
+                "BOTH" -> "혼합"
                 else -> ""
             }
-            Box(
+            val fg = if (isSelected) {
+                if (catColor.luminance() > 0.55f) colors.onLightSurface else colors.white
+            } else {
+                colors.textPrimary
+            }
+            val shape = RoundedCornerShape(PlannerRadius.pill)
+            Surface(
+                shape = shape,
+                color = if (isSelected) catColor else colors.cardElevated,
+                border = BorderStroke(1.dp, if (isSelected) catColor else colors.hairline),
                 modifier = Modifier
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(color.copy(alpha = if (isSelected) 1f else 0.2f))
-                    .clickable { onSelect(category.name) }
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .heightIn(min = 40.dp)
+                    .clip(shape)
+                    .clickable {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelect(category.name)
+                    }
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (!isSelected) {
+                        Box(Modifier.size(8.dp).clip(CircleShape).background(catColor))
+                    }
                     Text(
                         text = category.displayName,
-                        color = if (isSelected) Color.White else color
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        color = fg
                     )
                     if (badge.isNotEmpty()) {
-                        Spacer(Modifier.size(4.dp))
                         Text(
                             text = badge,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isSelected) Color.White.copy(alpha = 0.8f) else color.copy(alpha = 0.7f)
+                            style = MaterialTheme.typography.labelSmall,
+                            color = fg.copy(alpha = if (isSelected) 0.85f else 0.65f)
                         )
                     }
                 }
             }
         }
         if (onAddClick != null) {
-            Box(
+            val shape = RoundedCornerShape(PlannerRadius.pill)
+            Surface(
+                shape = shape,
+                color = colors.card,
+                border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.5f)),
                 modifier = Modifier
-                    .clip(RoundedCornerShape(20.dp))
-                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f), RoundedCornerShape(20.dp))
-                    .clickable { onAddClick() }
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .heightIn(min = 40.dp)
+                    .clip(shape)
+                    .clickable(onClick = onAddClick)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Icon(
-                        imageVector = Icons.Default.Add,
+                        imageVector = Icons.Rounded.Add,
                         contentDescription = "카테고리 추가",
-                        tint = MaterialTheme.colorScheme.primary,
+                        tint = colors.primary,
                         modifier = Modifier.size(16.dp)
                     )
-                    Spacer(Modifier.width(2.dp))
+                    Spacer(Modifier.width(3.dp))
                     Text(
                         text = "추가",
-                        color = MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = colors.primary,
                         fontWeight = FontWeight.SemiBold
                     )
                 }

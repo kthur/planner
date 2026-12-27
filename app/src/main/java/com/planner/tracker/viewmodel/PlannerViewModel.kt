@@ -104,6 +104,7 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
 
     val goals: StateFlow<List<Goal>>
     val allActiveGoals: StateFlow<List<Goal>>
+    val archivedGoals: StateFlow<List<Goal>>
     val goalProgressMap: StateFlow<Map<Long, GoalProgress>>
     val todayGoalPercent: StateFlow<Int>
 
@@ -251,6 +252,9 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
         allActiveGoals = repository.getNonArchivedGoals()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+        archivedGoals = repository.getArchivedGoals()
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
         // Compute GoalProgress over the union of all goal date ranges (supports DAILY/WEEKLY/MONTHLY/CUSTOM)
@@ -447,6 +451,10 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
     // ─── Preferences ──────────────────────────────────────────────────────────
     fun setThemeMode(mode: String) {
         viewModelScope.launch { prefsRepo.setThemeMode(mode) }
+    }
+
+    fun setDynamicColorEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setDynamicColorEnabled(enabled) }
     }
 
     fun completeOnboarding(reminderEnabled: Boolean, reminderHour: Int, reminderMinute: Int = 0) {
@@ -716,6 +724,39 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun restoreGoal(id: Long) {
+        viewModelScope.launch {
+            repository.unarchiveGoal(id)
+            syncManager.refreshWidgets()
+            _celebrationMessage.tryEmit("목표가 복원되었습니다.")
+        }
+    }
+
+    fun duplicateGoalToNextMonth(goal: Goal) {
+        viewModelScope.launch {
+            val cal = Calendar.getInstance().apply {
+                set(_currentYear.value, _currentMonth.value - 1, 1, 0, 0, 0)
+                set(Calendar.MILLISECOND, 0)
+                add(Calendar.MONTH, 1)
+            }
+            val nextYm = String.format(java.util.Locale.ROOT, "%04d-%02d", cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1)
+            val duplicated = goalProgressUseCase.buildGoal(
+                existing = null,
+                yearMonth = nextYm,
+                category = goal.category,
+                title = goal.displayTitle,
+                periodType = goal.periodType,
+                targetMinutes = goal.targetMinutes,
+                targetCount = goal.targetCount,
+                deadline = 0L,
+                referenceDateMs = cal.timeInMillis,
+                autoComplete = goal.autoComplete
+            )
+            repository.upsertGoal(duplicated)
+            _celebrationMessage.tryEmit("다음 달(${cal.get(Calendar.MONTH) + 1}월)로 복제되었습니다.")
+        }
+    }
+
     fun deleteGoal(id: Long) {
         viewModelScope.launch {
             db.withTransaction {
@@ -747,7 +788,7 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
                     )
                 )
                 val label = goal.displayTitle.ifBlank { goal.category }
-                _celebrationMessage.tryEmit("🎉 목표 달성! '$label' 완료했어요!")
+                _celebrationMessage.tryEmit("목표 달성! '$label' 완료했어요.")
             }
         }
     }
@@ -806,6 +847,12 @@ class PlannerViewModel(application: Application) : AndroidViewModel(application)
     fun deletePlanItem(id: Long) {
         viewModelScope.launch {
             planUseCase.deleteItem(id)
+        }
+    }
+
+    fun updatePlanItem(item: PlanItem) {
+        viewModelScope.launch {
+            planUseCase.updateItem(item)
         }
     }
 
