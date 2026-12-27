@@ -62,7 +62,7 @@ val DeepInk = Color(0xFF071A11)
 
 // Legacy compatibility aliases used by defaults / fallbacks
 val DarkNavy = ForestDarkCanvas
-val Accent = ForestLightPrimary
+val Accent = StoneLightPrimary
 
 // Default category palette
 val HealthColor = Color(0xFF2E7D32)
