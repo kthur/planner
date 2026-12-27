@@ -28,10 +28,10 @@ import java.util.concurrent.TimeUnit
 class ActivityTileService : TileService() {
     companion object {
         private const val TAG = "ActivityTileService"
-        private const val COLOR_PRIMARY = 0xFF52B788.toInt()
-        private const val COLOR_TRACK = 0xFF1E2420.toInt()
-        private const val COLOR_TEXT_PRIMARY = 0xFFF2F4F1.toInt()
-        private const val COLOR_TEXT_SECONDARY = 0xFF9AA59C.toInt()
+        private const val COLOR_PRIMARY = 0xFFFF6B81.toInt()
+        private const val COLOR_TRACK = 0xFF1E2532.toInt()
+        private const val COLOR_TEXT_PRIMARY = 0xFFF0F3F8.toInt()
+        private const val COLOR_TEXT_SECONDARY = 0xFF9BA5B6.toInt()
         private const val COLOR_WARNING = 0xFFFBBF24.toInt()
     }
 

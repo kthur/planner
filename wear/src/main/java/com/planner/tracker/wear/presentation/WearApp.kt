@@ -63,22 +63,22 @@ import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
 import kotlinx.coroutines.delay
 import java.util.Locale
 
-// Confirmed C안 · Warm Stone & Deep Forest (AMOLED optimized)
+// Confirmed A안 · Obsidian & Coral-Rose (AMOLED optimized)
 private val WearBlack = Color(0xFF000000)
-private val WearCard = Color(0xFF141715)
-private val WearElevated = Color(0xFF1E2420)
-private val WearPrimary = Color(0xFF52B788)
-private val WearOnPrimary = Color(0xFF071A11)
-private val WearTextPrimary = Color(0xFFF2F4F1)
-private val WearTextSecondary = Color(0xFF9AA59C)
+private val WearCard = Color(0xFF161B24)
+private val WearElevated = Color(0xFF1E2532)
+private val WearPrimary = Color(0xFFFF6B81)
+private val WearOnPrimary = Color(0xFF24060D)
+private val WearTextPrimary = Color(0xFFF0F3F8)
+private val WearTextSecondary = Color(0xFF9BA5B6)
 private val WearWarning = Color(0xFFFBBF24)
 private val WearDanger = Color(0xFFF87171)
 
 private val PlannerWearColors = Colors(
     primary = WearPrimary,
-    primaryVariant = Color(0xFF3E946C),
-    secondary = Color(0xFF74C69D),
-    secondaryVariant = Color(0xFF52B788),
+    primaryVariant = Color(0xFFD12F4B),
+    secondary = Color(0xFFFF8FA0),
+    secondaryVariant = Color(0xFFFF6B81),
     background = WearBlack,
     surface = WearCard,
     error = WearDanger,

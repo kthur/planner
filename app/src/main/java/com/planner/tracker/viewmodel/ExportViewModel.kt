@@ -48,18 +48,18 @@ class ExportViewModel(application: Application) : AndroidViewModel(application) 
                 val canvas = android.graphics.Canvas(bitmap)
 
                 val bgPaint = android.graphics.Paint().apply {
-                    color = android.graphics.Color.parseColor("#101311")
+                    color = android.graphics.Color.parseColor("#0E1117")
                     style = android.graphics.Paint.Style.FILL
                 }
                 canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
 
                 val cardPaint = android.graphics.Paint().apply {
-                    color = android.graphics.Color.parseColor("#141715")
+                    color = android.graphics.Color.parseColor("#161B24")
                     style = android.graphics.Paint.Style.FILL
                     isAntiAlias = true
                 }
                 val cardBorderPaint = android.graphics.Paint().apply {
-                    color = android.graphics.Color.parseColor("#28302A")
+                    color = android.graphics.Color.parseColor("#2A3241")
                     style = android.graphics.Paint.Style.STROKE
                     strokeWidth = 3f
                     isAntiAlias = true
@@ -70,12 +70,12 @@ class ExportViewModel(application: Application) : AndroidViewModel(application) 
 
                 val textPaint = android.graphics.Paint().apply {
                     isAntiAlias = true
-                    color = android.graphics.Color.parseColor("#F2F4F1")
+                    color = android.graphics.Color.parseColor("#F0F3F8")
                     textAlign = android.graphics.Paint.Align.CENTER
                 }
 
                 textPaint.textSize = 30f
-                textPaint.color = android.graphics.Color.parseColor("#52B788")
+                textPaint.color = android.graphics.Color.parseColor("#FF6B81")
                 textPaint.isFakeBoldText = true
                 canvas.drawText("PLANNER · 집중 리포트", width / 2f, 155f, textPaint)
 
@@ -85,7 +85,7 @@ class ExportViewModel(application: Application) : AndroidViewModel(application) 
                 canvas.drawText(dateText, width / 2f, 232f, textPaint)
 
                 val linePaint = android.graphics.Paint().apply {
-                    color = android.graphics.Color.parseColor("#28302A")
+                    color = android.graphics.Color.parseColor("#2A3241")
                     strokeWidth = 3f
                 }
                 canvas.drawLine(120f, 286f, (width - 120).toFloat(), 286f, linePaint)
@@ -96,12 +96,12 @@ class ExportViewModel(application: Application) : AndroidViewModel(application) 
 
                 textPaint.textSize = 32f
                 textPaint.isFakeBoldText = false
-                textPaint.color = android.graphics.Color.parseColor("#9AA59C")
+                textPaint.color = android.graphics.Color.parseColor("#9BA5B6")
                 canvas.drawText("총 집중 시간", width / 2f, 390f, textPaint)
 
                 textPaint.textSize = 74f
                 textPaint.isFakeBoldText = true
-                textPaint.color = android.graphics.Color.parseColor("#52B788")
+                textPaint.color = android.graphics.Color.parseColor("#FF6B81")
                 canvas.drawText(timeStr, width / 2f, 482f, textPaint)
 
                 if (streak > 0) {
@@ -119,7 +119,7 @@ class ExportViewModel(application: Application) : AndroidViewModel(application) 
                 }
 
                 textPaint.textSize = 26f
-                textPaint.color = android.graphics.Color.parseColor("#9AA59C")
+                textPaint.color = android.graphics.Color.parseColor("#9BA5B6")
                 textPaint.isFakeBoldText = false
                 canvas.drawText("Planner 앱에서 기록됨", width / 2f, 855f, textPaint)
 
